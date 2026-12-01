@@ -336,6 +336,33 @@ class RpcConnectionTest {
         }
     }
 
+    @Test
+    fun sessionInvalidatedNotificationIsForwardedWithoutSelfClosing() = runBlocking {
+        withTimeout(RPC_TEST_TIMEOUT_MS) {
+            val recorder = Recorder()
+            val connection = newConnection(recorder)
+            try {
+                performOpen(connection)
+                send(
+                    """{"jsonrpc":"2.0","method":"session.invalidated","params":{"reason":"revoked"}}""",
+                )
+
+                val notification = recorder.nextNotification()
+                assertEquals(SessionNotification.INVALIDATED, notification.method)
+                assertEquals("revoked", notification.params!!.jsonObject.string("reason"))
+                // 审计修复后：RpcConnection 只保证通知 FIFO 送达，不自行标记 closed；
+                // 关闭由上层（ChatEngine.handleInvalidated）决定。
+                assertTrue(connection.isOpen)
+                assertEquals(0, recorder.closedCount.get())
+
+                connection.close()
+                assertEquals(1, recorder.closedCount.get())
+            } finally {
+                connection.close()
+            }
+        }
+    }
+
     // ---- 协议错误 ----
 
     @Test

@@ -202,8 +202,14 @@ class ChatStore {
      *
      * [bumpUnread] 为 false 时只更新时间线 / 预览，不本地累加未读数：消息增量同步场景下
      * 未读以服务端 `conversations.watchUnread/watchStates` 为准，本地累加会重复计数。
+     * [bumpThreadCount] 同理：增量同步里话题回复数由服务端绝对事件 / 列表投影提供，
+     * 重放时再 +1 会重复。
      */
-    fun onNewMessage(msg: MessageDto, bumpUnread: Boolean = true) {
+    fun onNewMessage(
+        msg: MessageDto,
+        bumpUnread: Boolean = true,
+        bumpThreadCount: Boolean = bumpUnread,
+    ) {
         val key = timelineKey(msg.chatId, msg.replyRootId)
         _messages.update { current ->
             val existing = current[key].orEmpty()
@@ -238,7 +244,7 @@ class ChatStore {
                 if (t.chatId == msg.chatId && t.threadRootMessage?.id == msg.replyRootId) {
                     val isMine = msg.sender.uid == currentUid()
                     t.copy(
-                        replyCount = t.replyCount + 1,
+                        replyCount = if (bumpThreadCount) t.replyCount + 1 else t.replyCount,
                         unreadCount = if (!bumpUnread || isMine) t.unreadCount else t.unreadCount + 1,
                     )
                 } else t
@@ -331,9 +337,11 @@ class ChatStore {
         }
     }
 
-    fun onChatArchiveState(chatId: String, archived: Boolean) {
+    fun onChatArchiveState(chatId: String, archived: Boolean, mutedUntil: String? = null) {
         _chats.update { chats ->
-            chats.map { if (it.id == chatId) it.copy(archived = archived) else it }
+            chats.map {
+                if (it.id == chatId) it.copy(archived = archived, mutedUntil = mutedUntil) else it
+            }
         }
     }
 

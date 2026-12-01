@@ -19,7 +19,8 @@ data class RecordedRpcCall(
  * 可配置的 [RpcCaller]。
  *
  * 默认对任何调用都立即返回空对象 `{}`（与后端控制调用返回 `{}` 的形状一致）。
- * [error] 非空时所有调用抛该异常；[suspendHook] 可在返回前挂起，用于模拟慢调用。
+ * [error] 非空时所有调用抛该异常；[suspendHook] 可在返回前挂起，用于模拟慢调用
+ * （例如只挂起 `messageSync.resume` 以验证 resume 期间通知仍可被消费）。
  */
 class FakeRpcCaller : RpcCaller {
 
@@ -29,11 +30,13 @@ class FakeRpcCaller : RpcCaller {
 
     var error: Exception? = null
 
-    var suspendHook: (suspend () -> Unit)? = null
+    /** 返回前挂起；参数为本次调用，可按 method 决定是否等待。 */
+    var suspendHook: (suspend (RecordedRpcCall) -> Unit)? = null
 
     override suspend fun call(method: String, params: JsonElement?): JsonElement? {
-        calls += RecordedRpcCall(method, params)
-        suspendHook?.invoke()
+        val record = RecordedRpcCall(method, params)
+        calls += record
+        suspendHook?.invoke(record)
         error?.let { throw it }
         return response
     }

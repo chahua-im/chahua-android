@@ -385,7 +385,7 @@ class ChatEngine(
             WsEventType.THREAD_UPDATE -> decode<ThreadUpdateDto>(payload)?.let { store.onThreadUpdate(it) }
 
             WsEventType.CHAT_ARCHIVE_STATE_CHANGED -> decode<ChatArchiveStateDto>(payload)?.let {
-                store.onChatArchiveState(it.chatId, it.archived)
+                store.onChatArchiveState(it.chatId, it.archived, it.mutedUntil)
             }
 
             WsEventType.PRESENCE_UPDATE -> decode<PresenceUpdate>(payload)?.let {
@@ -418,14 +418,19 @@ class ChatEngine(
     private suspend fun handleInvalidated(reason: String) {
         if (store.sessionInvalidated.value != null) return
         stopped = true
+        // 会话失效清理必须不可中断：本函数的调用方是通知消费者协程，
+        // 而关闭连接会触发 openConnection 的 finally 去 cancel 该消费者。
+        // 先完成清登录态 / 清数据 / 清游标，再关闭 socket。
+        withContext(NonCancellable) {
+            runCatching { onSessionInvalidated(reason) }
+                .onFailure { AppLog.w("ChatEngine", "session cleanup failed: ${it.message}") }
+        }
         pingJob?.cancel()
         activeConnection?.close()
         activeConnection = null
         store.setConnectionState(WsStatus.DISCONNECTED)
         store.setError("登录状态已失效，请重新登录")
         AppLog.w("ChatEngine", "session invalidated: $reason")
-        runCatching { onSessionInvalidated(reason) }
-            .onFailure { AppLog.w("ChatEngine", "session cleanup failed: ${it.message}") }
         store.setSessionInvalidated(reason)
     }
 

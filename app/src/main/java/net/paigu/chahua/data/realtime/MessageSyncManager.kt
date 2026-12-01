@@ -64,7 +64,7 @@ class MessageSyncManager(
     @Volatile
     private var uid: Int? = null
 
-    private val cursors = LinkedHashMap<String, String>()
+    private val cursors = ConcurrentHashMap<String, String>()
     private val covered = ConcurrentHashMap.newKeySet<String>()
     private val caughtUp = ConcurrentHashMap.newKeySet<String>()
 
@@ -112,7 +112,7 @@ class MessageSyncManager(
 
     fun canNotify(chatId: String): Boolean = !syncEnabled || caughtUp.contains(chatId)
 
-    fun cursorFor(chatId: String): String? = synchronized(cursors) { cursors[chatId] }
+    fun cursorFor(chatId: String): String? = cursors[chatId]
 
     /** 打开会话时把该会话设为下次 resume 的优先会话（优先重放）。 */
     fun setPriorityChat(chatId: String?) {
@@ -166,7 +166,7 @@ class MessageSyncManager(
             resumeDeferred = null
             covered.clear()
             caughtUp.clear()
-            val snapshot = synchronized(cursors) { cursors.toMap() }
+            val snapshot = cursors.toMap()
             for (pending in pendingPages.values) pending.deferred.complete(null)
             pendingPages.clear()
             persistJob?.cancel()
@@ -190,7 +190,7 @@ class MessageSyncManager(
             persistJob?.cancel()
             val oldUid = uid
             uid = null
-            synchronized(cursors) { cursors.clear() }
+            cursors.clear()
             if (clearPersisted && oldUid != null) cursorStore.clear(oldUid)
         }
     }
@@ -317,39 +317,49 @@ class MessageSyncManager(
         } ?: false
     }
 
+    /**
+     * 执行 resume。
+     *
+     * 关键点：**网络调用期间不持有 mutex**。服务端会在一次 resume 内先把所有 per-chat
+     * 事件（Reset/Batch/Ready）发完，再返回 `{}`；如果持锁等待，通知消费者会被饿死，
+     * 大量会话（>1024 帧）时会撑爆通知队列并导致重连风暴。这里只在快照 manifest 和
+     * 提交最终状态时短暂加锁，通知可以并发应用。
+     */
     private suspend fun resume(gen: Int) {
-        mutex.withLock {
+        val plan = mutex.withLock {
             if (gen != generation) return
             val caller = connection ?: return
             if (!syncEnabled) return
-            val manifest = synchronized(cursors) {
-                cursors.map { (chatId, cursor) -> MessageSyncChat(chatId = chatId, cursor = cursor) }
+            val manifest = cursors.map { (chatId, cursor) ->
+                MessageSyncChat(chatId = chatId, cursor = cursor)
             }
-            val chunks = if (manifest.isEmpty()) {
-                listOf(emptyList())
-            } else {
-                manifest.chunked(CHUNK_SIZE)
+            caller to manifest
+        }
+        val (caller, manifest) = plan
+        val chunks = if (manifest.isEmpty()) listOf(emptyList()) else manifest.chunked(CHUNK_SIZE)
+        try {
+            for ((index, chunk) in chunks.withIndex()) {
+                if (gen != generation) return
+                val last = index == chunks.lastIndex
+                val params = MessageSyncResumeParams(
+                    chats = chunk,
+                    last = last,
+                    priorityChatId = if (last) priorityChatId else null,
+                )
+                caller.call(
+                    "messageSync.resume",
+                    encode(MessageSyncResumeParams.serializer(), params),
+                )
             }
-            try {
-                for ((index, chunk) in chunks.withIndex()) {
-                    if (gen != generation) return
-                    val last = index == chunks.lastIndex
-                    val params = MessageSyncResumeParams(
-                        chats = chunk,
-                        last = last,
-                        priorityChatId = if (last) priorityChatId else null,
-                    )
-                    caller.call(
-                        "messageSync.resume",
-                        encode(MessageSyncResumeParams.serializer(), params),
-                    )
-                }
+            mutex.withLock {
                 if (gen == generation) {
                     resumed = true
                     resumeDeferred?.complete(true)
                     _events.tryEmit(MessageSyncEvent.Resumed(gen))
                 }
-            } catch (e: Exception) {
+            }
+        } catch (e: Exception) {
+            mutex.withLock {
                 if (gen != generation) return
                 resumed = false
                 // 老服务端/未启用消息同步：降级为旧事件 + REST 历史，不反复重连。
@@ -359,8 +369,8 @@ class MessageSyncManager(
                     syncEnabled = false
                 }
                 resumeDeferred?.complete(false)
-                if (syncEnabled) requestReconnect()
             }
+            if (gen == generation && syncEnabled) requestReconnect()
         }
     }
 
@@ -426,8 +436,14 @@ class MessageSyncManager(
             if (entry != null) {
                 chatMatched = entry.chatId == result.chatId
                 if (chatMatched) {
-                    val installed = cursors[result.chatId]
-                    cursorMatched = result.at == null || (installed != null && installed == result.at)
+                    // 与 PWA 一致：只有真正返回了 page 时才要求 at 等于已安装游标；
+                    // page 为 null（未附加/不可访问）是合法的空结果。
+                    cursorMatched = if (result.page != null) {
+                        val installed = cursors[result.chatId]
+                        result.at != null && installed != null && installed == result.at
+                    } else {
+                        true
+                    }
                 }
             }
             entry
@@ -446,7 +462,7 @@ class MessageSyncManager(
         persistJob?.cancel()
         persistJob = scope.launch {
             delay(PERSIST_DEBOUNCE_MS)
-            val snapshot = synchronized(cursors) { cursors.toMap() }
+            val snapshot = cursors.toMap()
             cursorStore.save(currentUid, snapshot)
         }
     }

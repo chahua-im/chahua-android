@@ -6,7 +6,9 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import net.paigu.chahua.data.models.ChatDto
 import net.paigu.chahua.data.models.MessageDto
+import net.paigu.chahua.data.models.MessagePreviewDto
 import net.paigu.chahua.data.models.ThreadDto
+import net.paigu.chahua.data.models.UserDto
 import net.paigu.chahua.data.realtime.ConversationState
 import net.paigu.chahua.data.realtime.ConversationStatesPayload
 import net.paigu.chahua.data.realtime.ConversationUnreadPayload
@@ -181,6 +183,57 @@ class ChatStoreRealtimeTest {
             """{"threadRootId": "43", "chatId": "7", "status": {"subscribed": true, "archived": true}}""",
         )
         assertTrue(store.threads.value.isEmpty())
+    }
+
+    // ---- 消息写入的本地计数 ----
+
+    @Test
+    fun syncPathReplayDoesNotBumpThreadReplyCountButLegacyPathDoes() {
+        store.setThreads(
+            listOf(
+                ThreadDto(
+                    chatId = "chat-1",
+                    chatName = "g",
+                    threadRootMessage = MessagePreviewDto(id = "root-1"),
+                    replyCount = 5,
+                    unreadCount = 2,
+                ),
+            ),
+        )
+        val reply = MessageDto(
+            id = "r1",
+            message = "reply",
+            chatId = "chat-1",
+            replyRootId = "root-1",
+            sender = UserDto(uid = 2, name = "bob"),
+            createdAt = "2026-01-01T00:00:00Z",
+        )
+
+        // 增量同步 replay：bumpUnread=false 时默认 bumpThreadCount=false，不改写服务端权威 replyCount。
+        store.onNewMessage(reply, bumpUnread = false)
+        var thread = store.threads.value.single()
+        assertEquals(5L, thread.replyCount)
+        assertEquals(2L, thread.unreadCount)
+
+        // legacy 实时事件：默认 bumpUnread=true → 回复数 / 未读仍本地 +1。
+        store.onNewMessage(reply.copy(id = "r2"))
+        thread = store.threads.value.single()
+        assertEquals(6L, thread.replyCount)
+        assertEquals(3L, thread.unreadCount)
+
+        // 显式覆盖：需要时同步路径也可以只 bump 回复数。
+        store.onNewMessage(reply.copy(id = "r3"), bumpUnread = false, bumpThreadCount = true)
+        assertEquals(7L, store.threads.value.single().replyCount)
+    }
+
+    @Test
+    fun onChatArchiveStateAppliesArchivedFlagAndMutedUntil() {
+        store.setChats(listOf(ChatDto(id = "7", archived = false, mutedUntil = "old")))
+        store.onChatArchiveState("7", archived = true, mutedUntil = "2026-02-01T00:00:00Z")
+
+        val chat = store.chats.value.single()
+        assertTrue(chat.archived)
+        assertEquals("2026-02-01T00:00:00Z", chat.mutedUntil)
     }
 
     @Test

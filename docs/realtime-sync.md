@@ -144,13 +144,21 @@ threadMembershipChanged` 均已进入上述处理路径。
 - JVM 单测（`app/src/test/java/net/paigu/chahua/data/`）：
   - `RpcProtocolTest`：JSON-RPC 信封/错误/通知/非法帧
   - `RpcConnectionTest`：MockWebServer 上的握手、调用配对、通知、协议错误、关闭
-  - `MessageSyncManagerTest`：resume 分片、batch 应用顺序、游标错位、reset/revoked、page 关联
+  - `MessageSyncManagerTest`：resume 分片（含 resume 期间通知可消费）、batch 应用顺序、游标错位、reset/revoked、page 关联与语义
   - `ConversationWatchManagerTest`：requestId/full-partial、重试、多 owner 并集
   - `RealtimeEventsTest` / `MessageModelsTest`：39 种事件与消息新字段解码
-  - `ChatStoreRealtimeTest`：事件落库、未读合并、会话状态回写
+  - `ChatStoreRealtimeTest`：事件落库、未读合并、会话状态回写、同步 replay 不重复计数
 - 构建：`./gradlew :app:testDebugUnitTest`（CI 见 `.github/workflows/android.yml`）。
 - 后端推送契约复核：`POST /push/subscribe` 仍为 `{provider:"fcm", deviceToken}`，
   与后端 `dto/push.rs::SubscribeBody` 对齐（2026-11-26 的 push schema 重构未破坏该请求体）。
+- 端到端冒烟（2026-12-02，真实后端 + MuMu 模拟器 Android 12 + 本地 PostgreSQL 种子库）：
+  1. 后端 metrics 确认客户端走 RPC：`messageSync.resume` / `messageSync.page` /
+     `conversations.watchUnread` / `conversations.watchStates` 的 `transport="rpc"` 计数命中；
+  2. UID 2 经 REST 发 DM 消息，UID 1 列表页实时更新预览与服务端未读角标（非本地 sumOf）；
+  3. 断开模拟器网络期间发消息，恢复网络后客户端重连并 `resume` 补回离线增量，无丢失/重复；
+  4. DB bump token generation + 重启后端模拟会话撤销：客户端收到 1001/401 后清空登录态、
+     持久化会话与同步游标，并自动回到登录页。
+  说明：冒烟在独立 debug 包上完成，结束后模拟器已恢复原 release 应用与数据。
 
 ## 10. 已知限制（留给后续阶段）
 

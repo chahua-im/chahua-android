@@ -202,12 +202,7 @@ class RpcConnection(
         }
         when (val frame = RpcProtocol.parse(text)) {
             is RpcIncomingFrame.Notification -> {
-                if (frame.method == SessionNotification.INVALIDATED &&
-                    frame.params?.isInvalidatedReason() == true
-                ) {
-                    // 会话被撤销：先让连接进入关闭流程，再把通知交给上层，保证后续调用失败。
-                    closed.set(true)
-                }
+                // 会话生命周期由上层（ChatEngine）处理：这里只保证通知按 FIFO 送达。
                 onNotification(frame)
             }
 
@@ -308,6 +303,3 @@ class RpcConnection(
 /** `session.open` 明确返回未认证：凭据无效，不应原样重试。 */
 class RpcUnauthorizedException(val rpcError: RpcCallException) :
     RpcConnectionException("RPC session is not authenticated")
-
-private fun JsonElement?.isInvalidatedReason(): Boolean =
-    (this as? JsonPrimitive)?.contentOrNull == "revoked"

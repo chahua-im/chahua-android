@@ -1,9 +1,11 @@
 package net.paigu.chahua.data.realtime
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -61,6 +63,59 @@ class MessageSyncManagerTest {
         assertFalse(manager.isCovered("chat-1"))
     }
 
+    /**
+     * 回归测试（Major-2）：resume 的网络调用期间不得持有 mutex。
+     *
+     * 服务端会在 resume 调用返回前先把该批 chat 的 Reset/Batch/Ready 事件发完；如果客户端
+     * 在整段网络调用期间持锁，通知消费者会被饿死（大批量会话时撑爆通知队列）。这里把
+     * resume 挂起在 FakeRpcCaller 里，断言挂起期间 Reset 通知仍能被应用（cursor 更新 +
+     * 事件发出），放行后 resume 才完成。
+     */
+    @Test
+    fun resumeSuspendedOnNetworkCallStillConsumesNotifications() = runTest {
+        val cursorStore = FakeCursorStore(mapOf(1 to linkedMapOf("chat-1" to "c0")))
+        val caller = FakeRpcCaller()
+        val resumeGate = CompletableDeferred<Unit>()
+        caller.suspendHook = { call ->
+            if (call.method == "messageSync.resume") resumeGate.await()
+        }
+        val manager = MessageSyncManager(cursorStore, ChatStore(), backgroundScope)
+        manager.onAuthenticated(1, caller, true)
+        runCurrent()
+
+        // resume 已发出并挂起在 gate 上。
+        assertEquals(1, caller.callsOf("messageSync.resume").size)
+        assertFalse(manager.isResumed)
+
+        val events = mutableListOf<MessageSyncEvent>()
+        backgroundScope.launch { manager.events.collect { events.add(it) } }
+        runCurrent()
+
+        // resume 仍挂起：通知必须能立刻处理（旧实现会在 mutex 上阻塞到 resume 返回）。
+        val handled = withTimeout(1_000) {
+            manager.onNotification(
+                WsEventType.MESSAGE_SYNC_RESET,
+                json.encodeToJsonElement(
+                    MessageSyncReset.serializer(),
+                    MessageSyncReset(chatId = "chat-1", cursor = "c9", reason = "noBaseline"),
+                ),
+            )
+        }
+        runCurrent()
+
+        assertTrue(handled)
+        assertEquals("c9", manager.cursorFor("chat-1"))
+        val reset = events.filterIsInstance<MessageSyncEvent.Reset>().single()
+        assertEquals("c9", reset.reset.cursor)
+        // 通知已生效时 resume 仍未完成。
+        assertFalse(manager.isResumed)
+
+        // 放行网络调用后 resume 才提交最终状态。
+        resumeGate.complete(Unit)
+        runCurrent()
+        assertTrue(manager.isResumed)
+    }
+
     @Test
     fun resumeChunksTwoHundredCursorsInto128Then72AndPriorityOnlyOnLast() = runTest {
         val cursors = LinkedHashMap<String, String>()
@@ -81,18 +136,26 @@ class MessageSyncManagerTest {
         val first = decodeResume(resumes[0])
         val second = decodeResume(resumes[1])
 
+        // 分片大小与 last 标记：128 + 72，最后一片 last=true。
         assertEquals(128, first.chats.size)
         assertFalse(first.last)
         assertNull(first.priorityChatId)
-        assertEquals("chat-000", first.chats.first().chatId)
-        assertEquals("cur-000", first.chats.first().cursor)
-        assertEquals("chat-127", first.chats.last().chatId)
-
         assertEquals(72, second.chats.size)
         assertTrue(second.last)
         assertEquals("chat-042", second.priorityChatId)
-        assertEquals("chat-128", second.chats.first().chatId)
-        assertEquals("chat-199", second.chats.last().chatId)
+
+        // 实现用 ConcurrentHashMap 保存游标（Major-2 修复后网络调用不再持锁），
+        // 清单顺序不保证插入顺序；这里断言两份分片恰好覆盖全部 200 个游标且无重复。
+        val combined = first.chats + second.chats
+        assertEquals(200, combined.size)
+        assertEquals(200, combined.map { it.chatId }.toSet().size)
+        val expected = LinkedHashMap<String, String>().apply {
+            repeat(200) { index ->
+                val suffix = index.toString().padStart(3, '0')
+                put("chat-$suffix", "cur-$suffix")
+            }
+        }
+        assertEquals(expected, combined.associate { it.chatId to it.cursor })
 
         // Snowflake ID / 游标在 JSON 里必须是字符串。
         val rawChats = resumes[0].params!!.jsonObject.getValue("chats").jsonArray
@@ -369,7 +432,7 @@ class MessageSyncManagerTest {
     }
 
     @Test
-    fun pageRejectsSnapshotWithMismatchedAtCursor() = runTest {
+    fun pageRejectsNonEmptySnapshotWithMismatchedAtCursor() = runTest {
         val cursorStore = FakeCursorStore(mapOf(1 to linkedMapOf("chat-1" to "c0")))
         val caller = FakeRpcCaller()
         var reconnects = 0
@@ -386,11 +449,17 @@ class MessageSyncManagerTest {
         }
         runCurrent()
         val request = decodePageParams(caller.lastCall("messageSync.page"))
+        // page 非空时 at 必须等于已安装游标（c0），"cX" 必须被拒绝。
         manager.onNotification(
             WsEventType.MESSAGE_SYNC_PAGE_RESULT,
             json.encodeToJsonElement(
                 MessageSyncPageResult.serializer(),
-                MessageSyncPageResult(requestId = request.requestId, chatId = "chat-1", at = "cX"),
+                MessageSyncPageResult(
+                    requestId = request.requestId,
+                    chatId = "chat-1",
+                    at = "cX",
+                    page = ListMessagesResponse(messages = listOf(message("m9"))),
+                ),
             ),
         )
         runCurrent()
@@ -398,6 +467,88 @@ class MessageSyncManagerTest {
         assertTrue(completed)
         assertNull(result)
         assertEquals(1, reconnects)
+    }
+
+    @Test
+    fun pageRejectsNonEmptySnapshotWithoutAt() = runTest {
+        val cursorStore = FakeCursorStore(mapOf(1 to linkedMapOf("chat-1" to "c0")))
+        val caller = FakeRpcCaller()
+        var reconnects = 0
+        val manager = MessageSyncManager(cursorStore, ChatStore(), backgroundScope)
+        manager.onConnectionRequired = { reconnects++ }
+        manager.onAuthenticated(1, caller, true)
+        runCurrent()
+
+        var result: MessageSyncPageResult? = null
+        var completed = false
+        backgroundScope.launch {
+            result = manager.page(chatId = "chat-1", max = 100)
+            completed = true
+        }
+        runCurrent()
+        val request = decodePageParams(caller.lastCall("messageSync.page"))
+        // 对齐 PWA：page 非空时 at 必须非 null 且等于已安装游标；at=null 不再被当作合法。
+        manager.onNotification(
+            WsEventType.MESSAGE_SYNC_PAGE_RESULT,
+            json.encodeToJsonElement(
+                MessageSyncPageResult.serializer(),
+                MessageSyncPageResult(
+                    requestId = request.requestId,
+                    chatId = "chat-1",
+                    at = null,
+                    page = ListMessagesResponse(messages = listOf(message("m9"))),
+                ),
+            ),
+        )
+        runCurrent()
+
+        assertTrue(completed)
+        assertNull(result)
+        assertEquals(1, reconnects)
+    }
+
+    @Test
+    fun pageNullResultIsLegalEmptySnapshotWithoutReconnect() = runTest {
+        val cursorStore = FakeCursorStore(mapOf(1 to linkedMapOf("chat-1" to "c0")))
+        val caller = FakeRpcCaller()
+        var reconnects = 0
+        val manager = MessageSyncManager(cursorStore, ChatStore(), backgroundScope)
+        manager.onConnectionRequired = { reconnects++ }
+        manager.onAuthenticated(1, caller, true)
+        runCurrent()
+
+        var result: MessageSyncPageResult? = null
+        var completed = false
+        backgroundScope.launch {
+            result = manager.page(chatId = "chat-1", max = 100)
+            completed = true
+        }
+        runCurrent()
+        val request = decodePageParams(caller.lastCall("messageSync.page"))
+        // 未附加 / 不可访问的会话返回 {at:null, page:null}：合法空结果，不是协议错位。
+        manager.onNotification(
+            WsEventType.MESSAGE_SYNC_PAGE_RESULT,
+            json.encodeToJsonElement(
+                MessageSyncPageResult.serializer(),
+                MessageSyncPageResult(
+                    requestId = request.requestId,
+                    chatId = "chat-1",
+                    at = null,
+                    page = null,
+                ),
+            ),
+        )
+        runCurrent()
+
+        assertTrue(completed)
+        assertEquals(0, reconnects)
+        // 管理器返回的是"空快照结果对象"（page/at 均为 null），调用方（ChatViewModel）用 `?.page` 回退 REST。
+        assertNotNull(result)
+        val empty = result!!
+        assertEquals("chat-1", empty.chatId)
+        assertEquals(request.requestId, empty.requestId)
+        assertNull(empty.at)
+        assertNull(empty.page)
     }
 
     @Test
