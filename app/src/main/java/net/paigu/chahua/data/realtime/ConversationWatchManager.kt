@@ -41,13 +41,17 @@ class ConversationWatchManager(
     @Volatile
     private var generation = 0
 
+    @Volatile
     private var unreadViews: List<ConversationView> = emptyList()
+
+    @Volatile
     private var appBadge = true
     private var unreadRequestId = 0L
     private var unreadFullReceived = false
     private var unreadBackoff = WatchBackoff()
     private var unreadRetryJob: Job? = null
 
+    @Volatile
     private var stateScopes: List<ConversationRef> = emptyList()
     private val stateConsumers = LinkedHashMap<Any, List<ConversationRef>>()
     private var selectedStateKeys: Set<String> = emptySet()
@@ -68,7 +72,7 @@ class ConversationWatchManager(
 
     fun onDisconnected() {
         generation += 1
-        caller = null
+        this.caller = null
         unreadRetryJob?.cancel()
         statesRetryJob?.cancel()
         unreadFullReceived = false

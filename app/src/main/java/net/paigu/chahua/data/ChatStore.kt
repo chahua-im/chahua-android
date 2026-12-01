@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import net.paigu.chahua.data.models.ChatDto
 import net.paigu.chahua.data.models.ChatSettingsPayload
 import net.paigu.chahua.data.models.ChatNotificationSettingPayload
@@ -548,8 +549,4 @@ class ChatStore {
 
     private fun sortMessages(list: List<MessageDto>): List<MessageDto> =
         list.sortedWith(compareBy({ it.createdAt.orEmpty() }, { it.id }))
-}
-
-private fun <T> MutableStateFlow<T>.update(transform: (T) -> T) {
-    this.value = transform(this.value)
 }

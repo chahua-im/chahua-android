@@ -11,6 +11,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,12 +26,10 @@ import net.paigu.chahua.data.models.CreateMessageBody
 import net.paigu.chahua.data.models.MessageDto
 import net.paigu.chahua.data.models.ReactionUpdateDto
 import net.paigu.chahua.data.models.ThreadUpdateDto
-import net.paigu.chahua.data.models.WsEnvelope
 import net.paigu.chahua.data.realtime.ConversationWatchManager
 import net.paigu.chahua.data.realtime.MessageSyncManager
 import net.paigu.chahua.data.realtime.PresenceSnapshot
 import net.paigu.chahua.data.realtime.PresenceUpdate
-import net.paigu.chahua.data.realtime.RpcCallException
 import net.paigu.chahua.data.realtime.RpcConnection
 import net.paigu.chahua.data.realtime.RpcConnectionException
 import net.paigu.chahua.data.realtime.RpcIncomingFrame
@@ -39,8 +38,7 @@ import net.paigu.chahua.data.realtime.SessionLifecyclePayload
 import net.paigu.chahua.data.realtime.SessionNotification
 import net.paigu.chahua.data.realtime.WsEventType
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.WebSocket
+import java.io.IOException
 import java.util.UUID
 import kotlin.math.min
 import kotlin.random.Random
@@ -79,6 +77,12 @@ class ChatEngine(
 
     private var runJob: Job? = null
     private var pingJob: Job? = null
+
+    /**
+     * 串行化连接生命周期：旧连接的清理（游标落库、状态复位）必须先于新连接握手，
+     * 否则重连过快时旧的 onDisconnected 可能清掉新连接刚建立的同步状态。
+     */
+    private val connectionLifecycle = kotlinx.coroutines.sync.Mutex()
 
     @Volatile
     private var activeConnection: RpcConnection? = null
@@ -225,7 +229,7 @@ class ChatEngine(
                 continue
             }
 
-            val opened = openConnection(ticket)
+            val opened = connectionLifecycle.withLock { openConnection(ticket) }
             if (stopped) break
             if (opened) {
                 attempt = 0
@@ -242,14 +246,19 @@ class ChatEngine(
      */
     private suspend fun openConnection(ticket: String): Boolean {
         val closedSignal = CompletableDeferred<Throwable?>()
-        val notifications = Channel<RpcIncomingFrame.Notification>(Channel.UNLIMITED)
-        val protocolErrors = Channel<String>(Channel.UNLIMITED)
+        val notifications = Channel<RpcIncomingFrame.Notification>(capacity = 1024)
+        val overflow = java.util.concurrent.atomic.AtomicBoolean(false)
         val connection = RpcConnection(
             okHttpClient = client,
             url = wsUrl(),
-            onNotification = { notifications.trySend(it) },
+            onNotification = {
+                // 不静默丢帧：队列打满说明消费端长期阻塞，直接重建连接、从游标恢复。
+                if (!notifications.trySend(it).isSuccess && overflow.compareAndSet(false, true)) {
+                    closedSignal.complete(IOException("RPC notification queue overflow"))
+                }
+            },
             onClosed = { cause -> if (!closedSignal.isCompleted) closedSignal.complete(cause) },
-            onProtocolError = { message -> protocolErrors.trySend(message) },
+            onProtocolError = { message -> AppLog.w("ChatEngine", "RPC protocol error: $message") },
         )
         // 通知消费者：严格 FIFO 处理，允许挂起（例如等待同步控制调用响应）。
         val consumer = scope.launch {
@@ -305,16 +314,18 @@ class ChatEngine(
         } finally {
             ping?.cancel()
             activeConnection = null
+            // 先关闭 socket：让挂起的 RPC 调用（含 resume）立即失败，
+            // 避免清理阶段被 30s 的调用超时拖住；再让同步管理器落库游标并断开。
+            connection.close()
+            notifications.close()
+            consumer.cancel()
             // 清理必须执行：即使连接协程被 reconnectNow()/stop() 取消，
-            // 也要让同步管理器进入断开状态并关闭 socket。
+            // 也要让同步管理器进入断开状态。
             withContext(NonCancellable) {
                 if (connected) {
                     messageSync.onDisconnected()
                     conversationWatches.onDisconnected()
                 }
-                notifications.close()
-                consumer.cancel()
-                connection.close()
                 store.setConnectionState(WsStatus.DISCONNECTED)
                 _latencyMs.value = null
                 lastPongAt = 0
@@ -481,14 +492,6 @@ class ChatEngine(
     @Serializable
     data class PingParams(val state: String)
 }
-
-/** WebSocket 客户端 → 服务端消息（旧 ticket 协议遗留结构，保留给兼容路径）。 */
-@Serializable
-data class WsClientMessage(
-    val type: String,
-    val ticket: String? = null,
-    val state: String? = null,
-)
 
 internal object AppLogSinkBridge {
     @Volatile

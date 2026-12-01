@@ -51,7 +51,9 @@ class MessageSyncManager(
     companion object {
         private const val CHUNK_SIZE = 128
         private const val PAGE_TIMEOUT_MS = 15_000L
-        private const val RESUME_TIMEOUT_MS = 20_000L
+
+        /** 页面等待 resume 的上限：超过就回退 REST，避免首屏被大 manifest 的 resume 拖住。 */
+        private const val PAGE_RESUME_WAIT_MS = 3_000L
         private const val PERSIST_DEBOUNCE_MS = 250L
     }
 
@@ -65,7 +67,13 @@ class MessageSyncManager(
     private val cursors = LinkedHashMap<String, String>()
     private val covered = ConcurrentHashMap.newKeySet<String>()
     private val caughtUp = ConcurrentHashMap.newKeySet<String>()
-    private val pendingPages = HashMap<Long, CompletableDeferred<MessageSyncPageResult?>>()
+
+    private data class PendingPage(
+        val chatId: String,
+        val deferred: CompletableDeferred<MessageSyncPageResult?>,
+    )
+
+    private val pendingPages = HashMap<Long, PendingPage>()
     private val pageRequestIds = AtomicLong(0)
 
     private var connection: RpcCaller? = null
@@ -78,6 +86,9 @@ class MessageSyncManager(
 
     @Volatile
     private var resumeDeferred: CompletableDeferred<Boolean>? = null
+
+    @Volatile
+    private var resumed = false
 
     @Volatile
     private var priorityChatId: String? = null
@@ -94,7 +105,7 @@ class MessageSyncManager(
     val isSupported: Boolean get() = syncEnabled
 
     /** resume 是否已完成，页面请求只有在此之后才允许发送。 */
-    val isResumed: Boolean get() = resumeDeferred?.isCompleted == true && syncEnabled
+    val isResumed: Boolean get() = resumed && syncEnabled
 
     /** 当前账号下是否已为该会话建立连续游标。 */
     fun isCovered(chatId: String): Boolean = covered.contains(chatId)
@@ -124,6 +135,7 @@ class MessageSyncManager(
             gen = generation
             connection = caller
             syncEnabled = negotiated
+            resumed = false
             resumeDeferred?.complete(false)
             resumeDeferred = null
             if (!negotiated) {
@@ -149,12 +161,13 @@ class MessageSyncManager(
         mutex.withLock {
             generation += 1
             connection = null
+            resumed = false
             resumeDeferred?.complete(false)
             resumeDeferred = null
             covered.clear()
             caughtUp.clear()
             val snapshot = synchronized(cursors) { cursors.toMap() }
-            for (deferred in pendingPages.values) deferred.complete(null)
+            for (pending in pendingPages.values) pending.deferred.complete(null)
             pendingPages.clear()
             persistJob?.cancel()
             uid?.let { cursorStore.save(it, snapshot) }
@@ -166,12 +179,13 @@ class MessageSyncManager(
         mutex.withLock {
             generation += 1
             connection = null
+            resumed = false
             resumeDeferred?.complete(false)
             resumeDeferred = null
             syncEnabled = false
             covered.clear()
             caughtUp.clear()
-            for (deferred in pendingPages.values) deferred.complete(null)
+            for (pending in pendingPages.values) pending.deferred.complete(null)
             pendingPages.clear()
             persistJob?.cancel()
             val oldUid = uid
@@ -273,7 +287,7 @@ class MessageSyncManager(
 
         val requestId = pageRequestIds.incrementAndGet()
         val deferred = CompletableDeferred<MessageSyncPageResult?>()
-        mutex.withLock { pendingPages[requestId] = deferred }
+        mutex.withLock { pendingPages[requestId] = PendingPage(chatId, deferred) }
         val params = MessageSyncPageParams(
             requestId = requestId,
             chatId = chatId,
@@ -298,7 +312,7 @@ class MessageSyncManager(
 
     private suspend fun awaitResume(): Boolean {
         val deferred = mutex.withLock { resumeDeferred } ?: return false
-        return withTimeoutOrNull(RESUME_TIMEOUT_MS) {
+        return withTimeoutOrNull(PAGE_RESUME_WAIT_MS) {
             runCatching { deferred.await() }.getOrDefault(false)
         } ?: false
     }
@@ -331,11 +345,13 @@ class MessageSyncManager(
                     )
                 }
                 if (gen == generation) {
+                    resumed = true
                     resumeDeferred?.complete(true)
                     _events.tryEmit(MessageSyncEvent.Resumed(gen))
                 }
             } catch (e: Exception) {
                 if (gen != generation) return
+                resumed = false
                 // 老服务端/未启用消息同步：降级为旧事件 + REST 历史，不反复重连。
                 if (e is RpcCallException && e.code == -32602 &&
                     e.message.contains("not enabled", ignoreCase = true)
@@ -403,23 +419,26 @@ class MessageSyncManager(
     }
 
     private suspend fun receivePage(result: MessageSyncPageResult) {
-        var chatId: String? = null
         var cursorMatched = false
-        val deferred = mutex.withLock {
-            val pending = pendingPages.remove(result.requestId)
-            if (pending != null) {
-                chatId = result.chatId
-                val installed = cursors[result.chatId]
-                cursorMatched = result.at == null || (installed != null && installed == result.at)
+        var chatMatched = false
+        val pending = mutex.withLock {
+            val entry = pendingPages.remove(result.requestId)
+            if (entry != null) {
+                chatMatched = entry.chatId == result.chatId
+                if (chatMatched) {
+                    val installed = cursors[result.chatId]
+                    cursorMatched = result.at == null || (installed != null && installed == result.at)
+                }
             }
-            pending
+            entry
         } ?: return
-        if (!cursorMatched) {
-            protocolBroken("messageSyncPageResult cursor mismatch")
-            deferred.complete(null)
+        if (!chatMatched || !cursorMatched) {
+            // 响应与请求的会话/游标不一致：不能把别的会话快照当成本次请求的结果。
+            protocolBroken("messageSyncPageResult does not match the request")
+            pending.deferred.complete(null)
             return
         }
-        deferred.complete(result)
+        pending.deferred.complete(result)
     }
 
     private fun schedulePersist() {
