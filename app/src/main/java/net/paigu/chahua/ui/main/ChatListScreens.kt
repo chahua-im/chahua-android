@@ -88,6 +88,7 @@ import net.paigu.chahua.data.models.ThreadDto
 import net.paigu.chahua.data.models.UserDto
 import net.paigu.chahua.data.models.displayName
 import net.paigu.chahua.data.models.isDm
+import net.paigu.chahua.data.realtime.ConversationViews
 import net.paigu.chahua.ui.chat.ChatActivity
 import net.paigu.chahua.ui.chat.ChatScreen
 import net.paigu.chahua.ui.chat.ChatViewModel
@@ -147,15 +148,47 @@ fun ChatListScreen(
     val chats by viewModel.chats.collectAsState()
     val threads by viewModel.threads.collectAsState()
     val groupChats = chats.filterNot { it.isDm }
-    val dmChatsForUnread = chats.filter { it.isDm }
-    // 标签角标显示未读消息条数：全部 = 群聊 + 私聊 + 话题（话题被隐藏时不计）。
-    val groupUnread = groupChats.sumOf { it.unreadCount }
-    val dmUnread = dmChatsForUnread.sumOf { it.unreadCount }
-    val threadUnread = threads.sumOf { it.unreadCount }
-    val allUnread = groupUnread + dmUnread +
-        if (settings.hideThreadsInAllTab) 0L else threadUnread
+    // 标签角标：优先使用服务端 `conversations.watchUnread` 的汇总（排除静音会话、
+    // 不受客户端只加载 100 条分页影响）；同步不可用/尚未收到快照时回退本地求和。
+    val unreadSummaries by viewModel.unreadSummaries.collectAsState()
+    val allViewKey = if (settings.hideThreadsInAllTab) {
+        ConversationViews.KEY_ALL
+    } else {
+        ConversationViews.KEY_ALL_WITH_THREADS
+    }
+    fun serverUnread(key: String): Long =
+        unreadSummaries[key]?.unreadUnmutedMessageCount ?: 0L
+
+    val hasServerSummaries = unreadSummaries.isNotEmpty()
+    val groupUnread = if (hasServerSummaries) {
+        serverUnread(ConversationViews.KEY_GROUP)
+    } else {
+        groupChats.sumOf { it.unreadCount }
+    }
+    val dmUnread = if (hasServerSummaries) {
+        serverUnread(ConversationViews.KEY_FRIENDS)
+    } else {
+        chats.filter { it.isDm }.sumOf { it.unreadCount }
+    }
+    val threadUnread = if (hasServerSummaries) {
+        serverUnread(ConversationViews.KEY_THREADS)
+    } else {
+        threads.sumOf { it.unreadCount }
+    }
+    val allUnread = if (hasServerSummaries) {
+        serverUnread(allViewKey)
+    } else {
+        groupUnread + dmUnread + if (settings.hideThreadsInAllTab) 0L else threadUnread
+    }
     val archivedChats by viewModel.archivedChats.collectAsState()
     val archivedThreads by viewModel.archivedThreads.collectAsState()
+    val archivedUnread = if (hasServerSummaries) {
+        serverUnread(ConversationViews.KEY_GROUP + "-archived") +
+            serverUnread(ConversationViews.KEY_THREADS + "-archived") +
+            serverUnread(ConversationViews.KEY_FRIENDS + "-archived")
+    } else {
+        archivedChats.sumOf { it.unreadCount } + archivedThreads.sumOf { it.unreadCount }
+    }
     val loading by viewModel.loading.collectAsState()
     val error by viewModel.error.collectAsState()
     val friendsLoading by viewModel.friendsLoading.collectAsState()
@@ -187,6 +220,11 @@ fun ChatListScreen(
             ChatTab.THREADS -> viewModel.loadThreads()
             ChatTab.FRIENDS -> viewModel.loadFriends()
         }
+    }
+
+    // 设置变化会改变“全部”标签是否包含话题，未读视图定义需要重新发布。
+    LaunchedEffect(settings.hideThreadsInAllTab) {
+        viewModel.refreshRealtimeWatches()
     }
 
     LaunchedEffect(tab) {
@@ -420,7 +458,10 @@ fun ChatListScreen(
                                             LazyColumn {
                                                 if (archivedChats.isNotEmpty() || archivedThreads.isNotEmpty()) {
                                                     item(key = "archived_entry") {
-                                                        ArchivedEntry(onClick = { showArchived = true })
+                                                        ArchivedEntry(
+                                                            unreadCount = archivedUnread,
+                                                            onClick = { showArchived = true },
+                                                        )
                                                     }
                                                 }
                                                 if (threads.isEmpty()) {
@@ -905,7 +946,7 @@ private fun ThreadItem(thread: ThreadDto, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ArchivedEntry(onClick: () -> Unit) {
+private fun ArchivedEntry(unreadCount: Long, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -930,6 +971,12 @@ private fun ArchivedEntry(onClick: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+        if (unreadCount > 0) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Badge {
+                Text(if (unreadCount > 99) "99+" else unreadCount.toString())
+            }
         }
     }
 }

@@ -76,6 +76,8 @@ class AuthActivity : ComponentActivity() {
                 val uiState by viewModel.uiState.collectAsState()
                 LaunchedEffect(uiState.success) {
                     if (uiState.success) {
+                        // 新的登录态：清掉上一次会话失效标记，避免主界面把新会话再次踢回登录页。
+                        AppGraph.store.setSessionInvalidated(null)
                         AppGraph.startMessaging(this@AuthActivity)
                         startActivity(
                             Intent(this@AuthActivity, MainActivity::class.java).addFlags(

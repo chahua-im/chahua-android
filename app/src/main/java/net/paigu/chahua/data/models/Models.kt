@@ -180,7 +180,39 @@ data class MessageDto(
     val attachments: List<AttachmentDto> = emptyList(),
     val reactions: List<ReactionDto> = emptyList(),
     val mentions: List<MentionDto> = emptyList(),
+    // ---- 与 PWA 协议对齐的 MessageResponse 新增字段：全部可空，保证旧 JSON 兼容 ----
+    /** 系统消息的稳定类型（snake_case，如 `message_pinned`）；非系统消息为 null。 */
+    val systemKind: String? = null,
+    /** 系统消息指向的用户 / 消息稳定链接。 */
+    val systemLinks: SystemMessageLinksDto? = null,
+    /** 转发消息的来源信息（原始发送者与原始会话）。 */
+    val forwardedFrom: ForwardedFromDto? = null,
+    /** 消息元数据（当前仅链接预览）。 */
+    val metadata: MessageMetadataDto? = null,
+    /** 合并转发（消息束）ID。 */
+    val forwardedBundleId: String? = null,
+    /** 合并转发消息束的摘要预览。 */
+    val forwardedPreview: ForwardedMessagesPreviewDto? = null,
 )
+
+/**
+ * 占位消息 `message` 字段的固定原因代码；客户端据此本地化展示。
+ *
+ * 对应后端 `models::ForwardPlaceholder`：转发时无法保留的语音消息，或超过
+ * 最大嵌套层数的转发，会被服务端替换为不可变的 placeholder 消息。
+ */
+object MessagePlaceholder {
+    const val PENDING_AUDIO = "pendingAudio"
+    const val NESTED_FORWARD = "nestedForward"
+}
+
+/**
+ * 占位原因代码；仅当 [MessageDto.messageType] 为 `placeholder` 时返回 message。
+ *
+ * 普通文本即使内容恰好等于占位代码也不会被误判（与后端判定规则一致）。
+ */
+val MessageDto.placeholderKind: String?
+    get() = if (messageType == "placeholder") message else null
 
 /** 将完整消息转为会话列表使用的轻量预览。 */
 fun MessageDto.toPreview(): MessagePreviewDto = MessagePreviewDto(
@@ -194,6 +226,10 @@ fun MessageDto.toPreview(): MessagePreviewDto = MessagePreviewDto(
     attachments = attachments.map { MessagePreviewAttachmentDto(kind = it.kind) },
     isDeleted = isDeleted,
     mentions = mentions,
+    metadata = metadata,
+    systemKind = systemKind,
+    systemLinks = systemLinks,
+    forwardedFromName = forwardedFrom?.sender?.name,
 )
 
 @Serializable
@@ -222,6 +258,14 @@ data class MessagePreviewDto(
     val attachments: List<MessagePreviewAttachmentDto> = emptyList(),
     val isDeleted: Boolean = false,
     val mentions: List<MentionDto> = emptyList(),
+    /** 消息元数据（当前仅链接预览）。 */
+    val metadata: MessageMetadataDto? = null,
+    /** 系统消息的稳定类型（snake_case）。 */
+    val systemKind: String? = null,
+    /** 系统消息指向的用户 / 消息稳定链接。 */
+    val systemLinks: SystemMessageLinksDto? = null,
+    /** 转发消息的原始发送者展示名。 */
+    val forwardedFromName: String? = null,
 )
 
 @Serializable
@@ -229,6 +273,77 @@ data class MessagePreviewStickerDto(val emoji: String = "")
 
 @Serializable
 data class MessagePreviewAttachmentDto(val kind: String = "")
+
+/** 消息元数据（当前仅链接预览），对应 MessageMetadataResponse。 */
+@Serializable
+data class MessageMetadataDto(
+    val linkPreviews: List<LinkPreviewDto> = emptyList(),
+)
+
+/** 链接预览，对应 LinkPreviewResponse；status: pending | ready | unavailable | disabled。 */
+@Serializable
+data class LinkPreviewDto(
+    val url: String,
+    val status: String = "pending",
+    val expiresAt: String? = null,
+    val title: String? = null,
+    val description: String? = null,
+    val image: LinkPreviewImageDto? = null,
+)
+
+/** 链接预览配图，对应 LinkPreviewImageResponse。 */
+@Serializable
+data class LinkPreviewImageDto(
+    val url: String,
+    val width: Int = 0,
+    val height: Int = 0,
+)
+
+/** 系统消息中指向用户 / 消息的稳定目标，对应 SystemMessageLinks。 */
+@Serializable
+data class SystemMessageLinksDto(
+    val uid: Int? = null,
+    val messageId: String? = null,
+)
+
+/** 转发消息的来源信息，对应 ForwardedFromInfo。 */
+@Serializable
+data class ForwardedFromDto(
+    val sender: UserDto,
+    val originalChatId: String,
+    val originalMessageId: String,
+    /** 源回复上下文；仅用于目标会话展示。 */
+    val originalReplyTo: MessagePreviewDto? = null,
+)
+
+/** 合并转发消息束摘要，对应 ForwardedMessagesPreviewResponse。 */
+@Serializable
+data class ForwardedMessagesPreviewDto(
+    val total: Int = 0,
+    val containsForwardedMessages: Boolean = false,
+    val messages: List<ForwardedMessagePreviewDto> = emptyList(),
+)
+
+/** 合并转发中的单条消息预览，对应 ForwardedMessagePreviewResponse。 */
+@Serializable
+data class ForwardedMessagePreviewDto(
+    val metadata: MessageMetadataDto? = null,
+    val originalMessageId: String,
+    val originalChatId: String,
+    val message: String? = null,
+    val messageType: String = "text",
+    val sender: UserDto,
+    val originalCreatedAt: String? = null,
+    val attachments: List<MessagePreviewAttachmentDto> = emptyList(),
+    val sticker: MessagePreviewStickerDto? = null,
+    val mentions: List<MentionDto> = emptyList(),
+)
+
+/** GET /chats/{chatId}/read-receipt 响应；null 表示对方未公开或暂无回执。 */
+@Serializable
+data class ReadReceiptResponseDto(
+    val lastReadMessageId: String? = null,
+)
 
 @Serializable
 data class StickerDto(
@@ -677,6 +792,10 @@ data class ChatArchiveStateDto(
 data class BulkDeletedDto(
     val chatId: String,
     val messageIds: List<String> = emptyList(),
+    /** 中间批次为 false；元数据与已读游标对齐完成后为 true。 */
+    val complete: Boolean? = null,
+    /** 被删除消息所属的话题根 ID；仅话题内的批量删除会携带。 */
+    val threadRootIds: List<String>? = null,
 )
 
 @Serializable

@@ -85,6 +85,8 @@ dependencies {
     implementation("com.google.firebase:firebase-messaging")
     //引用了 Firebase BoM 之后，BOM 会自动将各个 Firebase 库映射为相互兼容的版本，不用手动逐个填写版本号
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.okhttp.mockwebserver)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
