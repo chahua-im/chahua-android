@@ -92,6 +92,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             runCatching {
                 AppGraph.session.setServerUrl(url)
+                // 换后端：旧服务器的同步游标与缓存消息都不可复用。
+                AppGraph.messageSync.reset(clearPersisted = true)
+                AppGraph.conversationWatches.reset()
+                AppGraph.store.clear()
                 AppGraph.engine.reconnectNow()
             }
                 .onSuccess {
@@ -316,6 +320,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             runCatching { AppGraph.session.removeServerUrl(url) }
                 .onSuccess {
                     if (wasActive) {
+                        AppGraph.messageSync.reset(clearPersisted = true)
+                        AppGraph.conversationWatches.reset()
+                        AppGraph.store.clear()
                         AppGraph.engine.reconnectNow()
                         _uiState.value = _uiState.value.copy(
                             message = getString(R.string.settings_saved),
@@ -416,6 +423,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             AppGraph.stopMessaging(getApplication())
             // 先退订推送再清会话（退订请求需要当前登录态），失败不影响退出。
             runCatching { AppGraph.pushRegistration.unregister() }
+            AppGraph.messageSync.reset(clearPersisted = true)
+            AppGraph.conversationWatches.reset()
             AppGraph.session.clear()
             AppGraph.store.clear()
             _uiState.value = _uiState.value.copy(loggedOut = true)

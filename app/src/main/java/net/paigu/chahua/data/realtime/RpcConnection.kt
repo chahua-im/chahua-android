@@ -84,7 +84,7 @@ class RpcConnection(
      * 实际是否启用看返回结果里的 `messageSync` 回显。
      */
     suspend fun open(
-        token: String,
+        ticket: String,
         appVersion: String,
         messageSync: Boolean = true,
     ): SessionOpenResult {
@@ -96,7 +96,7 @@ class RpcConnection(
                     socket = webSocket
                     val params = buildJsonObject {
                         put("protocolVersion", RpcProtocol.VERSION)
-                        put("token", token)
+                        put("token", ticket)
                         put("appVersion", appVersion)
                         if (messageSync) put("messageSync", 1)
                     }

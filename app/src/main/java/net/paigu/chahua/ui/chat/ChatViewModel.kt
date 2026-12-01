@@ -32,6 +32,9 @@ import net.paigu.chahua.data.models.UserDto
 import net.paigu.chahua.data.MAX_DISTINCT_REACTIONS_PER_MESSAGE
 import net.paigu.chahua.data.MAX_REACTIONS_PER_USER_PER_MESSAGE
 import net.paigu.chahua.core.AppGraph
+import net.paigu.chahua.data.models.ListMessagesResponse
+import net.paigu.chahua.data.realtime.ConversationRef
+import net.paigu.chahua.data.realtime.MessageSyncEvent
 import net.paigu.chahua.R
 import net.paigu.chahua.service.ChatMessagingService
 import net.paigu.chahua.ui.media.VideoCompressor
@@ -67,7 +70,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private var initialized = false
     private var currentKey: String? = null
     private var messageJob: Job? = null
+    private var syncEventJob: Job? = null
     private var mentionSearchJob: Job? = null
+
+    /** `conversations.watchStates` 的调用方标识（页面销毁 / 切会话时释放）。 */
+    private val watchStatesOwner = Any()
 
     /** 会话页是否在前台可见（不可见时收到的新消息保持未读）。 */
     private val _visible = MutableStateFlow(false)
@@ -96,6 +103,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         currentKey = key
         initialized = true
         messageJob?.cancel()
+        syncEventJob?.cancel()
         // 切换会话时丢弃上一个会话的已读状态与待发请求，避免串会话。
         readJob?.cancel()
         readJob = null
@@ -111,6 +119,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             threadReplyCount = replyCount,
             title = title,
         )
+        // 消息增量同步：当前会话优先重放，并订阅它的绝对未读/已读状态。
+        AppGraph.messageSync.setPriorityChat(chatId)
+        AppGraph.conversationWatches.watchStateScopes(
+            watchStatesOwner,
+            listOf(ConversationRef(chatId = chatId, threadId = threadId)),
+        )
+        syncEventJob = viewModelScope.launch {
+            AppGraph.messageSync.events.collect { event ->
+                when (event) {
+                    is MessageSyncEvent.Reset -> {
+                        if (event.reset.chatId == chatId && event.reset.requiresWindowReload) {
+                            // 本地窗口基于旧游标：删除/可见性变化无法增量修复，重新取一致快照。
+                            loadMessages()
+                        }
+                    }
+                    is MessageSyncEvent.Revoked -> Unit
+                    is MessageSyncEvent.Resumed -> Unit
+                }
+            }
+        }
         messageJob = viewModelScope.launch {
             combine(
                 store.messagesFor(chatId, threadId),
@@ -424,7 +452,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(loading = true, error = null)
             runCatching {
-                api.messages(chatId = chatId, threadId = threadId, max = 100)
+                // 优先用 messageSync.page 取“与游标一致”的快照；不支持时退回 REST 历史。
+                syncPage(chatId, threadId, max = 100) ?: api.messages(chatId = chatId, threadId = threadId, max = 100)
             }
                 .onSuccess { resp ->
                     store.setMessages(chatId, threadId, resp.messages)
@@ -451,7 +480,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(loadingOlder = true)
             runCatching {
-                api.messages(chatId = chatId, threadId = threadId, before = oldest.id, max = 50)
+                syncPage(chatId, threadId, before = oldest.id, max = 50)
+                    ?: api.messages(chatId = chatId, threadId = threadId, before = oldest.id, max = 50)
             }
                 .onSuccess { resp ->
                     if (resp.messages.isNotEmpty()) {
@@ -463,6 +493,29 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             _uiState.value = _uiState.value.copy(loadingOlder = false)
         }
+    }
+
+    /**
+     * 取消息同步页；同步未启用 / 尚未 resume / 超时 / 被撤销时返回 null，由调用方回退 REST。
+     */
+    private suspend fun syncPage(
+        chatId: String,
+        threadId: String?,
+        before: String? = null,
+        around: String? = null,
+        max: Int = 100,
+    ): ListMessagesResponse? {
+        val sync = AppGraph.messageSync
+        if (!sync.isSupported) return null
+        return runCatching {
+            sync.page(
+                chatId = chatId,
+                threadId = threadId,
+                before = before,
+                around = around,
+                max = max,
+            )?.page
+        }.getOrNull()
     }
 
     fun setReplyTarget(message: MessageDto?) {
@@ -571,7 +624,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             runCatching {
-                api.messages(chatId = chatId, threadId = threadId, around = messageId, max = 60)
+                syncPage(chatId, threadId, around = messageId, max = 60)
+                    ?: api.messages(chatId = chatId, threadId = threadId, around = messageId, max = 60)
             }
                 .onSuccess { resp ->
                     store.appendMessages(chatId, threadId, resp.messages)
@@ -1154,6 +1208,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             cursor = resp.messages.last().id
         }
         return firstUnread
+    }
+
+    override fun onCleared() {
+        AppGraph.conversationWatches.unwatchStateScopes(watchStatesOwner)
+        _chatId.value?.let { AppGraph.messageSync.clearPriorityChat(it) }
+        super.onCleared()
     }
 
     private fun getString(id: Int, vararg args: Any?): String =

@@ -49,6 +49,7 @@ class ConversationWatchManager(
     private var unreadRetryJob: Job? = null
 
     private var stateScopes: List<ConversationRef> = emptyList()
+    private val stateConsumers = LinkedHashMap<Any, List<ConversationRef>>()
     private var selectedStateKeys: Set<String> = emptySet()
     private var statesRequestId = 0L
     private var statesFullReceived = false
@@ -80,7 +81,10 @@ class ConversationWatchManager(
         unreadRetryJob?.cancel()
         statesRetryJob?.cancel()
         unreadViews = emptyList()
-        stateScopes = emptyList()
+        synchronized(this) {
+            stateConsumers.clear()
+            stateScopes = emptyList()
+        }
         selectedStateKeys = emptySet()
         unreadRequestId = 0
         statesRequestId = 0
@@ -97,9 +101,27 @@ class ConversationWatchManager(
         publishUnread(generation)
     }
 
-    /** 设置需要精确未读的会话（当前打开的会话 / 可见的列表行），内部去重并限流。 */
-    fun setStateScopes(scopes: List<ConversationRef>) {
-        val next = scopes
+    /**
+     * 以调用方为所有者登记需要精确未读的会话；多个页面（列表 + 打开的会话）的并集会被 watch。
+     * 同一个 owner 再次调用会整体替换自己的范围。
+     */
+    @Synchronized
+    fun watchStateScopes(owner: Any, scopes: List<ConversationRef>) {
+        stateConsumers[owner] = scopes
+        recomputeStateScopes()
+    }
+
+    /** 释放某个调用方的会话范围（页面销毁 / 切换会话）。 */
+    @Synchronized
+    fun unwatchStateScopes(owner: Any) {
+        if (stateConsumers.remove(owner) == null) return
+        recomputeStateScopes()
+    }
+
+    @Synchronized
+    private fun recomputeStateScopes() {
+        val next = stateConsumers.values
+            .flatten()
             .associateBy { it.key }
             .values
             .sortedBy { it.key }

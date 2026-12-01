@@ -11,6 +11,8 @@ import net.paigu.chahua.core.AppGraph
 import net.paigu.chahua.R
 import net.paigu.chahua.data.models.FriendRequestHistoryEntryDto
 import net.paigu.chahua.data.models.FriendResponse
+import net.paigu.chahua.data.realtime.ConversationRef
+import net.paigu.chahua.data.realtime.ConversationViews
 
 class ChatListViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -20,6 +22,13 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
     val chats = store.chats
     val threads = store.threads
     val latencyMs = AppGraph.engine.latencyMs
+
+    /** 服务端发布的各标签未读汇总（取代客户端 sumOf）。 */
+    val unreadSummaries = store.unreadSummaries
+    val appBadgeCount = store.appBadgeCount
+
+    /** `conversations.watchStates` 的调用方标识；列表可见范围变化时整体替换。 */
+    private val realtimeOwner = Any()
 
     private val _archivedChats = MutableStateFlow<List<net.paigu.chahua.data.models.ChatDto>>(emptyList())
     val archivedChats: StateFlow<List<net.paigu.chahua.data.models.ChatDto>> = _archivedChats.asStateFlow()
@@ -50,6 +59,53 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
 
     private val _workingRequestId = MutableStateFlow<String?>(null)
     val workingRequestId: StateFlow<String?> = _workingRequestId.asStateFlow()
+
+    init {
+        // 列表数据或归档数据变化时，把“可见的会话行”同步给 watchStates，
+        // 由服务端返回这些会话的绝对未读（含静音、提及、表态规则）。
+        viewModelScope.launch {
+            kotlinx.coroutines.flow.combine(
+                store.chats,
+                store.threads,
+                _archivedChats,
+                _archivedThreads,
+            ) { chats, threads, archivedChats, archivedThreads ->
+                listOf(chats, threads, archivedChats, archivedThreads)
+            }
+                .collect { refreshRealtimeWatches() }
+        }
+        // 好友请求实时事件：刷新待处理数（列表页红点）。
+        viewModelScope.launch {
+            store.friendRequestSignal.collect { refreshPendingCount() }
+        }
+    }
+
+    /** 按当前设置与列表内容重新发布未读视图和显式会话状态 watch。 */
+    fun refreshRealtimeWatches() {
+        val settings = AppGraph.settings.snapshot()
+        AppGraph.conversationWatches.setUnreadViews(
+            ConversationViews.forTabs(showThreadsInAllTab = !settings.hideThreadsInAllTab),
+            includeAppBadge = true,
+        )
+        AppGraph.conversationWatches.watchStateScopes(realtimeOwner, visibleStateScopes())
+    }
+
+    private fun visibleStateScopes(): List<ConversationRef> {
+        val scopes = ArrayList<ConversationRef>()
+        store.chats.value.forEach { scopes += ConversationRef(chatId = it.id) }
+        store.threads.value.forEach { thread ->
+            thread.threadRootMessage?.id?.let {
+                scopes += ConversationRef(chatId = thread.chatId, threadId = it)
+            }
+        }
+        _archivedChats.value.forEach { scopes += ConversationRef(chatId = it.id) }
+        _archivedThreads.value.forEach { thread ->
+            thread.threadRootMessage?.id?.let {
+                scopes += ConversationRef(chatId = thread.chatId, threadId = it)
+            }
+        }
+        return scopes
+    }
 
     private val _requestsLoading = MutableStateFlow(false)
     val requestsLoading: StateFlow<Boolean> = _requestsLoading.asStateFlow()
@@ -236,5 +292,10 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
 
     fun dismissFriendsError() {
         _friendsError.value = null
+    }
+
+    override fun onCleared() {
+        AppGraph.conversationWatches.unwatchStateScopes(realtimeOwner)
+        super.onCleared()
     }
 }

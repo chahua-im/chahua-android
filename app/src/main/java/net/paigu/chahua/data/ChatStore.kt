@@ -10,8 +10,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import net.paigu.chahua.data.models.ChatDto
+import net.paigu.chahua.data.models.ChatSettingsPayload
+import net.paigu.chahua.data.models.ChatNotificationSettingPayload
+import net.paigu.chahua.data.models.GroupSpeakingModePayload
+import net.paigu.chahua.data.models.MemberSpeakingModePayload
 import net.paigu.chahua.data.models.MessageDto
+import net.paigu.chahua.data.models.NotificationSettingsPayload
 import net.paigu.chahua.data.models.ReactionDto
+import net.paigu.chahua.data.models.StickerPackOrderItemDto
 import net.paigu.chahua.data.models.ThreadDto
 import net.paigu.chahua.data.models.ThreadUpdateDto
 import net.paigu.chahua.data.models.toPreview
@@ -23,6 +29,7 @@ import net.paigu.chahua.data.realtime.GroupPresenceSnapshot
 import net.paigu.chahua.data.realtime.MainUnread
 import net.paigu.chahua.data.realtime.PresenceSnapshot
 import net.paigu.chahua.data.realtime.PresenceUpdate
+import net.paigu.chahua.data.realtime.RealtimeEvent
 import net.paigu.chahua.data.realtime.UserPresence
 
 enum class WsStatus { DISCONNECTED, CONNECTING, CONNECTED }
@@ -103,6 +110,54 @@ class ChatStore {
     /** 非 null 表示服务端已判定当前会话失效，值为原因（如 `revoked`）。 */
     val sessionInvalidated: StateFlow<String?> = _sessionInvalidated.asStateFlow()
 
+    // ---- 其余旧协议实时事件的类型化快照（Stage 0 只落数据，UI 在后续阶段消费）----
+
+    private val _realtimeEvents = MutableSharedFlow<RealtimeEvent>(extraBufferCapacity = 128)
+
+    /** 所有已解码的实时事件（含消息类），供后续阶段页面订阅。 */
+    val realtimeEvents: SharedFlow<RealtimeEvent> = _realtimeEvents.asSharedFlow()
+
+    private val _chatSettings = MutableStateFlow<ChatSettingsPayload?>(null)
+
+    /** 账号级聊天设置（`chatSettingsChanged`）。 */
+    val chatSettings: StateFlow<ChatSettingsPayload?> = _chatSettings.asStateFlow()
+
+    private val _notificationSettings = MutableStateFlow<NotificationSettingsPayload?>(null)
+
+    /** 账号级通知默认值（`notificationSettingsChanged`）。 */
+    val notificationSettings: StateFlow<NotificationSettingsPayload?> = _notificationSettings.asStateFlow()
+
+    private val _chatNotificationSettings = MutableStateFlow<Map<String, ChatNotificationSettingPayload>>(emptyMap())
+
+    /** 单会话通知设置快照（`chatNotificationSettingChanged`）。 */
+    val chatNotificationSettings: StateFlow<Map<String, ChatNotificationSettingPayload>> =
+        _chatNotificationSettings.asStateFlow()
+
+    private val _groupSpeakingModes = MutableStateFlow<Map<String, GroupSpeakingModePayload>>(emptyMap())
+
+    /** 群发言权限快照（`groupSpeakingModeChanged`）。 */
+    val groupSpeakingModes: StateFlow<Map<String, GroupSpeakingModePayload>> = _groupSpeakingModes.asStateFlow()
+
+    private val _memberSpeakingModes = MutableStateFlow<Map<String, MemberSpeakingModePayload>>(emptyMap())
+
+    /** 成员发言权限快照，key 为 `chatId:uid`（`memberSpeakingModeChanged`）。 */
+    val memberSpeakingModes: StateFlow<Map<String, MemberSpeakingModePayload>> = _memberSpeakingModes.asStateFlow()
+
+    private val _stickerPackOrder = MutableStateFlow<List<StickerPackOrderItemDto>>(emptyList())
+
+    /** 贴纸包排序的绝对快照（`stickerPackOrderUpdated`）。 */
+    val stickerPackOrder: StateFlow<List<StickerPackOrderItemDto>> = _stickerPackOrder.asStateFlow()
+
+    private val _friendRequestSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+
+    /** 好友请求变化信号：页面收到后自行刷新待处理数 / 请求历史。 */
+    val friendRequestSignal: SharedFlow<Unit> = _friendRequestSignal.asSharedFlow()
+
+    private val _notificationEvents = MutableSharedFlow<RealtimeEvent.Notification>(extraBufferCapacity = 32)
+
+    /** 定向通知（提及 / 回复 / 表态）事件。 */
+    val notificationEvents: SharedFlow<RealtimeEvent.Notification> = _notificationEvents.asSharedFlow()
+
     fun timelineKey(chatId: String, threadId: String?): String =
         if (threadId.isNullOrBlank()) chatId else "$chatId:$threadId"
 
@@ -154,21 +209,25 @@ class ChatStore {
             val merged = (existing + msg).associateBy { it.id }.values.toList()
             current + (key to sortMessages(merged))
         }
-        // 会话列表：更新最后一条消息预览与未读数
+        // 会话列表：更新最后一条消息预览与未读数；话题内回复不改变会话主时间线预览。
         _chats.update { chats ->
             chats.map { chat ->
                 if (chat.id == msg.chatId) {
                     val isMine = msg.sender.uid == currentUid()
                     val isThreadReply = !msg.replyRootId.isNullOrBlank()
-                    chat.copy(
-                        lastMessage = if (msg.isDeleted) chat.lastMessage else msg.toPreview(),
-                        lastMessageAt = msg.createdAt ?: chat.lastMessageAt,
-                        unreadCount = if (!bumpUnread || isMine || isThreadReply) {
-                            chat.unreadCount
-                        } else {
-                            chat.unreadCount + 1
-                        },
-                    )
+                    if (isThreadReply) {
+                        chat
+                    } else {
+                        chat.copy(
+                            lastMessage = if (msg.isDeleted) chat.lastMessage else msg.toPreview(),
+                            lastMessageAt = msg.createdAt ?: chat.lastMessageAt,
+                            unreadCount = if (!bumpUnread || isMine) {
+                                chat.unreadCount
+                            } else {
+                                chat.unreadCount + 1
+                            },
+                        )
+                    }
                 } else chat
             }
         }
@@ -358,6 +417,18 @@ class ChatStore {
                 }
             }
         }
+        // 话题内的绝对未读回写话题列表行。
+        _threads.update { threads ->
+            threads.map { thread ->
+                val rootId = thread.threadRootMessage?.id ?: return@map thread
+                val state = incoming["${thread.chatId}:$rootId"] ?: return@map thread
+                if (!state.accessible) {
+                    thread
+                } else {
+                    thread.copy(unreadCount = state.unreadCount)
+                }
+            }
+        }
     }
 
     /** 清空显式会话状态（取消 watch 或切换账号时）。 */
@@ -394,6 +465,65 @@ class ChatStore {
         _sessionInvalidated.value = reason
     }
 
+    /**
+     * 应用一条已解码的实时事件。
+     *
+     * 消息 / 同步 / 会话未读事件的业务副作用由各自 manager 处理；到达这里的主要是
+     * 设置、置顶、已读回执、好友、发言权限等事件。状态在这里落快照并统一广播。
+     */
+    fun onRealtimeEvent(event: RealtimeEvent) {
+        when (event) {
+            is RealtimeEvent.ChatSettingsChanged -> _chatSettings.value = event.payload
+
+            is RealtimeEvent.NotificationSettingsChanged -> _notificationSettings.value = event.payload
+
+            is RealtimeEvent.ChatNotificationSettingChanged -> {
+                val payload = event.payload
+                _chatNotificationSettings.update { it + (payload.chatId to payload) }
+                _chats.update { chats ->
+                    chats.map { chat ->
+                        if (chat.id == payload.chatId) chat.copy(mutedUntil = payload.mutedUntil) else chat
+                    }
+                }
+            }
+
+            is RealtimeEvent.GroupSpeakingModeChanged -> {
+                _groupSpeakingModes.update { it + (event.payload.chatId to event.payload) }
+            }
+
+            is RealtimeEvent.MemberSpeakingModeChanged -> {
+                val payload = event.payload
+                _memberSpeakingModes.update { it + ("${payload.chatId}:${payload.uid}" to payload) }
+            }
+
+            is RealtimeEvent.StickerPackOrderUpdated -> _stickerPackOrder.value = event.payload.order
+
+            is RealtimeEvent.ReadReceiptChanged -> {
+                if (event.payload.privacyChanged == true) {
+                    setReadReceipt(event.payload.chatId, null)
+                }
+            }
+
+            is RealtimeEvent.ThreadMembershipChanged -> {
+                val payload = event.payload
+                val status = payload.status
+                if (status != null && (!status.subscribed || status.archived)) {
+                    removeThread(payload.chatId, payload.threadRootId)
+                }
+            }
+
+            is RealtimeEvent.FriendRequestReceived,
+            is RealtimeEvent.FriendRequestResolved,
+            is RealtimeEvent.FriendshipRemoved,
+            -> _friendRequestSignal.tryEmit(Unit)
+
+            is RealtimeEvent.Notification -> _notificationEvents.tryEmit(event)
+
+            else -> Unit
+        }
+        _realtimeEvents.tryEmit(event)
+    }
+
     fun clear() {
         _chats.value = emptyList()
         _threads.value = emptyList()
@@ -408,6 +538,12 @@ class ChatStore {
         _groupPresence.value = emptyMap()
         _presenceUpdate.value = 0
         _sessionInvalidated.value = null
+        _chatSettings.value = null
+        _notificationSettings.value = null
+        _chatNotificationSettings.value = emptyMap()
+        _groupSpeakingModes.value = emptyMap()
+        _memberSpeakingModes.value = emptyMap()
+        _stickerPackOrder.value = emptyList()
     }
 
     private fun sortMessages(list: List<MessageDto>): List<MessageDto> =

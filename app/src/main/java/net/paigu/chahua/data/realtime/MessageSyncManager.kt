@@ -113,76 +113,71 @@ class MessageSyncManager(
     }
 
     /**
-     * RPC 会话建立后调用。为 true 时异步执行 resume；未协商成功则回到 REST 历史模式。
+     * RPC 会话建立后调用（由连接协程串行调用）。为 true 时异步执行 resume；
+     * 未协商成功则回到 REST 历史模式。
      */
-    fun onAuthenticated(uid: Int, caller: RpcCaller, negotiated: Boolean) {
-        scope.launch {
-            var gen = 0
-            var shouldResume = false
-            mutex.withLock {
-                generation += 1
-                gen = generation
-                connection = caller
-                syncEnabled = negotiated
-                resumeDeferred?.complete(false)
-                resumeDeferred = null
-                if (!negotiated) {
-                    covered.clear()
-                    caughtUp.clear()
-                    return@withLock
-                }
-                if (this@MessageSyncManager.uid != uid) {
-                    this@MessageSyncManager.uid = uid
-                    cursors.clear()
-                    cursors.putAll(cursorStore.load(uid))
-                    covered.clear()
-                    caughtUp.clear()
-                }
-                resumeDeferred = CompletableDeferred()
-                shouldResume = true
+    suspend fun onAuthenticated(uid: Int, caller: RpcCaller, negotiated: Boolean) {
+        var gen = 0
+        var shouldResume = false
+        mutex.withLock {
+            generation += 1
+            gen = generation
+            connection = caller
+            syncEnabled = negotiated
+            resumeDeferred?.complete(false)
+            resumeDeferred = null
+            if (!negotiated) {
+                covered.clear()
+                caughtUp.clear()
+                return
             }
-            if (shouldResume) resume(gen)
+            if (this@MessageSyncManager.uid != uid) {
+                this@MessageSyncManager.uid = uid
+                cursors.clear()
+                cursors.putAll(cursorStore.load(uid))
+                covered.clear()
+                caughtUp.clear()
+            }
+            resumeDeferred = CompletableDeferred()
+            shouldResume = true
         }
+        if (shouldResume) scope.launch { resume(gen) }
     }
 
     /** 连接断开：保留游标，停止接收并让等待中的页面请求失败。 */
-    fun onDisconnected() {
-        scope.launch {
-            mutex.withLock {
-                generation += 1
-                connection = null
-                resumeDeferred?.complete(false)
-                resumeDeferred = null
-                covered.clear()
-                caughtUp.clear()
-                val snapshot = synchronized(cursors) { cursors.toMap() }
-                for (deferred in pendingPages.values) deferred.complete(null)
-                pendingPages.clear()
-                persistJob?.cancel()
-                uid?.let { cursorStore.save(it, snapshot) }
-            }
+    suspend fun onDisconnected() {
+        mutex.withLock {
+            generation += 1
+            connection = null
+            resumeDeferred?.complete(false)
+            resumeDeferred = null
+            covered.clear()
+            caughtUp.clear()
+            val snapshot = synchronized(cursors) { cursors.toMap() }
+            for (deferred in pendingPages.values) deferred.complete(null)
+            pendingPages.clear()
+            persistJob?.cancel()
+            uid?.let { cursorStore.save(it, snapshot) }
         }
     }
 
     /** 退出登录 / 切换账号：丢弃全部内存游标（可选清除持久化）。 */
-    fun reset(clearPersisted: Boolean = false) {
-        scope.launch {
-            mutex.withLock {
-                generation += 1
-                connection = null
-                resumeDeferred?.complete(false)
-                resumeDeferred = null
-                syncEnabled = false
-                covered.clear()
-                caughtUp.clear()
-                for (deferred in pendingPages.values) deferred.complete(null)
-                pendingPages.clear()
-                persistJob?.cancel()
-                val oldUid = uid
-                uid = null
-                synchronized(cursors) { cursors.clear() }
-                if (clearPersisted && oldUid != null) cursorStore.clear(oldUid)
-            }
+    suspend fun reset(clearPersisted: Boolean = false) {
+        mutex.withLock {
+            generation += 1
+            connection = null
+            resumeDeferred?.complete(false)
+            resumeDeferred = null
+            syncEnabled = false
+            covered.clear()
+            caughtUp.clear()
+            for (deferred in pendingPages.values) deferred.complete(null)
+            pendingPages.clear()
+            persistJob?.cancel()
+            val oldUid = uid
+            uid = null
+            synchronized(cursors) { cursors.clear() }
+            if (clearPersisted && oldUid != null) cursorStore.clear(oldUid)
         }
     }
 
