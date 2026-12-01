@@ -15,6 +15,15 @@ import net.paigu.chahua.data.models.ReactionDto
 import net.paigu.chahua.data.models.ThreadDto
 import net.paigu.chahua.data.models.ThreadUpdateDto
 import net.paigu.chahua.data.models.toPreview
+import net.paigu.chahua.data.realtime.ConversationState
+import net.paigu.chahua.data.realtime.ConversationStatesPayload
+import net.paigu.chahua.data.realtime.ConversationUnreadPayload
+import net.paigu.chahua.data.realtime.ConversationUnreadSummary
+import net.paigu.chahua.data.realtime.GroupPresenceSnapshot
+import net.paigu.chahua.data.realtime.MainUnread
+import net.paigu.chahua.data.realtime.PresenceSnapshot
+import net.paigu.chahua.data.realtime.PresenceUpdate
+import net.paigu.chahua.data.realtime.UserPresence
 
 enum class WsStatus { DISCONNECTED, CONNECTING, CONNECTED }
 
@@ -46,6 +55,53 @@ class ChatStore {
 
     private val _incoming = MutableSharedFlow<MessageDto>(extraBufferCapacity = 64)
     val incoming: SharedFlow<MessageDto> = _incoming.asSharedFlow()
+
+    // ---- 服务端汇总（RPC 实时通道）----
+
+    private val _unreadSummaries = MutableStateFlow<Map<String, ConversationUnreadSummary>>(emptyMap())
+
+    /** `conversations.watchUnread` 发布的各视图未读汇总，key 为客户端视图 key。 */
+    val unreadSummaries: StateFlow<Map<String, ConversationUnreadSummary>> = _unreadSummaries.asStateFlow()
+
+    private val _appBadgeCount = MutableStateFlow<Long?>(null)
+
+    /** 服务端维护的应用角标数；未请求 appBadge 时为 null。 */
+    val appBadgeCount: StateFlow<Long?> = _appBadgeCount.asStateFlow()
+
+    private val _mainUnread = MutableStateFlow<MainUnread?>(null)
+
+    /** Main 页角标快照（按会话或按消息，由服务端设置决定）。 */
+    val mainUnread: StateFlow<MainUnread?> = _mainUnread.asStateFlow()
+
+    private val _conversationStates = MutableStateFlow<Map<String, ConversationState>>(emptyMap())
+
+    /** `conversations.watchStates` 显式监视会话的绝对状态，key 为 `chatId:threadId`。 */
+    val conversationStates: StateFlow<Map<String, ConversationState>> = _conversationStates.asStateFlow()
+
+    private val _readReceipts = MutableStateFlow<Map<String, String?>>(emptyMap())
+
+    /** DM 对端可见的已读游标（chatId -> lastReadMessageId）；null 表示未知/不可见。 */
+    val readReceipts: StateFlow<Map<String, String?>> = _readReceipts.asStateFlow()
+
+    private val _userPresence = MutableStateFlow<Map<Int, UserPresence>>(emptyMap())
+
+    /** 被监视用户的在线状态快照。 */
+    val userPresence: StateFlow<Map<Int, UserPresence>> = _userPresence.asStateFlow()
+
+    private val _groupPresence = MutableStateFlow<Map<String, GroupPresenceSnapshot>>(emptyMap())
+
+    /** 被监视群的成员数 / 在线人数快照。 */
+    val groupPresence: StateFlow<Map<String, GroupPresenceSnapshot>> = _groupPresence.asStateFlow()
+
+    private val _presenceUpdate = MutableStateFlow(0)
+
+    /** 自己所有连接中的活动连接数（`presenceUpdate`）。 */
+    val activeConnections: StateFlow<Int> = _presenceUpdate.asStateFlow()
+
+    private val _sessionInvalidated = MutableStateFlow<String?>(null)
+
+    /** 非 null 表示服务端已判定当前会话失效，值为原因（如 `revoked`）。 */
+    val sessionInvalidated: StateFlow<String?> = _sessionInvalidated.asStateFlow()
 
     fun timelineKey(chatId: String, threadId: String?): String =
         if (threadId.isNullOrBlank()) chatId else "$chatId:$threadId"
@@ -85,8 +141,13 @@ class ChatStore {
         }
     }
 
-    /** 新消息到达（含自己发送的确认），写入对应时间线并更新会话列表。 */
-    fun onNewMessage(msg: MessageDto) {
+    /**
+     * 新消息到达（含自己发送的确认），写入对应时间线并更新会话列表。
+     *
+     * [bumpUnread] 为 false 时只更新时间线 / 预览，不本地累加未读数：消息增量同步场景下
+     * 未读以服务端 `conversations.watchUnread/watchStates` 为准，本地累加会重复计数。
+     */
+    fun onNewMessage(msg: MessageDto, bumpUnread: Boolean = true) {
         val key = timelineKey(msg.chatId, msg.replyRootId)
         _messages.update { current ->
             val existing = current[key].orEmpty()
@@ -102,7 +163,11 @@ class ChatStore {
                     chat.copy(
                         lastMessage = if (msg.isDeleted) chat.lastMessage else msg.toPreview(),
                         lastMessageAt = msg.createdAt ?: chat.lastMessageAt,
-                        unreadCount = if (isMine || isThreadReply) chat.unreadCount else chat.unreadCount + 1,
+                        unreadCount = if (!bumpUnread || isMine || isThreadReply) {
+                            chat.unreadCount
+                        } else {
+                            chat.unreadCount + 1
+                        },
                     )
                 } else chat
             }
@@ -114,7 +179,7 @@ class ChatStore {
                     val isMine = msg.sender.uid == currentUid()
                     t.copy(
                         replyCount = t.replyCount + 1,
-                        unreadCount = if (isMine) t.unreadCount else t.unreadCount + 1,
+                        unreadCount = if (!bumpUnread || isMine) t.unreadCount else t.unreadCount + 1,
                     )
                 } else t
             }
@@ -257,11 +322,92 @@ class ChatStore {
         }
     }
 
+    /** 应用 `conversations.watchUnread` 的一次发布（full 替换，partial 按 key 合并）。 */
+    fun applyConversationUnread(payload: ConversationUnreadPayload) {
+        val incoming = payload.summaries.associateBy { it.key }
+        if (payload.full) {
+            _unreadSummaries.value = incoming
+            _appBadgeCount.value = payload.appBadgeCount
+            _mainUnread.value = payload.mainUnread
+        } else {
+            _unreadSummaries.update { current -> current + incoming }
+            payload.appBadgeCount?.let { _appBadgeCount.value = it }
+            payload.mainUnread?.let { _mainUnread.value = it }
+        }
+    }
+
+    /** 应用 `conversations.watchStates` 的一次发布；调用方负责按当前选定范围过滤。 */
+    fun applyConversationStates(payload: ConversationStatesPayload) {
+        val incoming = payload.states.associateBy { it.key }
+        _conversationStates.value = if (payload.full) {
+            incoming
+        } else {
+            _conversationStates.value + incoming
+        }
+        // 主时间线的绝对未读直接回写会话列表行，避免依赖客户端的本地加总。
+        _chats.update { chats ->
+            chats.map { chat ->
+                val state = incoming[chat.id + ":"] ?: return@map chat
+                if (!state.accessible) {
+                    chat
+                } else {
+                    chat.copy(
+                        unreadCount = state.unreadCount,
+                        lastReadMessageId = state.lastReadMessageId ?: chat.lastReadMessageId,
+                    )
+                }
+            }
+        }
+    }
+
+    /** 清空显式会话状态（取消 watch 或切换账号时）。 */
+    fun clearConversationStates() {
+        _conversationStates.value = emptyMap()
+    }
+
+    fun clearConversationUnread() {
+        _unreadSummaries.value = emptyMap()
+        _appBadgeCount.value = null
+        _mainUnread.value = null
+    }
+
+    /** 记录/清除 DM 对端已读游标；[lastReadMessageId] 为 null 表示不可见。 */
+    fun setReadReceipt(chatId: String, lastReadMessageId: String?) {
+        _readReceipts.update { it + (chatId to lastReadMessageId) }
+    }
+
+    fun applyPresenceSnapshot(payload: PresenceSnapshot) {
+        if (payload.users.isNotEmpty()) {
+            _userPresence.value = _userPresence.value + payload.users.associateBy { it.uid }
+        }
+        if (payload.groups.isNotEmpty()) {
+            _groupPresence.value = _groupPresence.value + payload.groups.associateBy { it.chatId }
+        }
+    }
+
+    fun applyPresenceUpdate(payload: PresenceUpdate) {
+        _presenceUpdate.value = payload.activeConnections
+    }
+
+    /** 服务端判定会话失效（`session.invalidated`）。 */
+    fun setSessionInvalidated(reason: String?) {
+        _sessionInvalidated.value = reason
+    }
+
     fun clear() {
         _chats.value = emptyList()
         _threads.value = emptyList()
         _messages.value = emptyMap()
         _connectionState.value = WsStatus.DISCONNECTED
+        _unreadSummaries.value = emptyMap()
+        _appBadgeCount.value = null
+        _mainUnread.value = null
+        _conversationStates.value = emptyMap()
+        _readReceipts.value = emptyMap()
+        _userPresence.value = emptyMap()
+        _groupPresence.value = emptyMap()
+        _presenceUpdate.value = 0
+        _sessionInvalidated.value = null
     }
 
     private fun sortMessages(list: List<MessageDto>): List<MessageDto> =
