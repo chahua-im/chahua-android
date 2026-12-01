@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import net.paigu.chahua.data.ApiClient
+import net.paigu.chahua.data.AppLog
 import net.paigu.chahua.data.ChatApi
 import net.paigu.chahua.data.ChatEngine
 import net.paigu.chahua.data.ChatStore
@@ -28,6 +29,9 @@ import net.paigu.chahua.data.StickerPrecache
 import net.paigu.chahua.data.SyncManager
 import net.paigu.chahua.data.UserAgentInterceptor
 import net.paigu.chahua.data.VideoCache
+import net.paigu.chahua.data.realtime.ConversationWatchManager
+import net.paigu.chahua.data.realtime.MessageSyncManager
+import net.paigu.chahua.data.realtime.PrefsSyncCursorStore
 import net.paigu.chahua.service.ChatMessagingService
 import net.paigu.chahua.R
 import okhttp3.Interceptor
@@ -62,6 +66,12 @@ object AppGraph {
     lateinit var syncManager: SyncManager
         private set
 
+    lateinit var messageSync: MessageSyncManager
+        private set
+
+    lateinit var conversationWatches: ConversationWatchManager
+        private set
+
     lateinit var pushRegistration: PushRegistration
         private set
 
@@ -80,11 +90,55 @@ object AppGraph {
         apiClient = ApiClient(session, application)
         api = ChatApi(apiClient, session)
         store = ChatStore()
-        engine = ChatEngine(apiClient, api, store) { settings.snapshot().showLatency }
         store.currentUid = { session.snapshot().me?.uid ?: -1 }
-        syncManager = SyncManager(api, store)
+        syncManager = SyncManager(api, store, scope)
+        messageSync = MessageSyncManager(PrefsSyncCursorStore(application), store, scope)
+        conversationWatches = ConversationWatchManager(store, scope)
+        engine = ChatEngine(
+            apiClient = apiClient,
+            api = api,
+            store = store,
+            messageSync = messageSync,
+            conversationWatches = conversationWatches,
+            appVersion = application.getString(R.string.x_app_version),
+            latencyEnabled = { settings.snapshot().showLatency },
+            onSessionInvalidated = { reason ->
+                // 会话被撤销：先停服务与登录态，再通知界面跳转登录页；
+                // 不清空 store 的 sessionInvalidated 标记（engine 在回调后写入）。
+                stopMessaging(application)
+                runCatching { pushRegistration.unregister() }
+                session.clear()
+                messageSync.reset(clearPersisted = true)
+                conversationWatches.reset()
+                store.clear()
+                AppLog.w("AppGraph", "session invalidated: $reason")
+            },
+            onConversationListStale = { syncManager.scheduleRefresh() },
+        )
         pushRegistration = PushRegistration(application, api, session, settings)
         engine.onConnected = { scope.launch { syncManager.syncAll() } }
+        // 旧协议事件的统一解码与落库（消息 / 同步 / 未读事件已由引擎先行路由）。
+        engine.extraEventDispatcher = { type, params ->
+            val event = net.paigu.chahua.data.realtime.RealtimeEvents.decode(type, params)
+            store.onRealtimeEvent(event)
+            when (event) {
+                is net.paigu.chahua.data.realtime.RealtimeEvent.MembershipMessagePolicyChanged ->
+                    syncManager.scheduleRefresh()
+
+                is net.paigu.chahua.data.realtime.RealtimeEvent.ReadReceiptChanged -> {
+                    val payload = event.payload
+                    // 事件只携带“已读游标前进/隐私变化”的失效信号，游标本身仍走 REST。
+                    if (payload.privacyChanged != true) {
+                        scope.launch {
+                            runCatching { api.readReceipt(payload.chatId, payload.threadRootId) }
+                                .onSuccess { store.setReadReceipt(payload.chatId, it.lastReadMessageId) }
+                        }
+                    }
+                }
+
+                else -> Unit
+            }
+        }
         imageLoader = buildImageLoader(application, session)
         stickerPrecache = StickerPrecache(application, api, session, imageLoader)
         // 视频缓存：预缓存与播放共用；只有服务端同源地址才带鉴权头。

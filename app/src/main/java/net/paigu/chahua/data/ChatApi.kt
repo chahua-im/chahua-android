@@ -39,6 +39,7 @@ import net.paigu.chahua.data.models.PendingFriendRequestCountResponse
 import net.paigu.chahua.data.models.PushSubscribeBody
 import net.paigu.chahua.data.models.PushSubscriptionStatusResponse
 import net.paigu.chahua.data.models.PushUnsubscribeBody
+import net.paigu.chahua.data.models.ReadReceiptResponseDto
 import net.paigu.chahua.data.models.RedeemInviteBody
 import net.paigu.chahua.data.models.RedeemInviteResponse
 import net.paigu.chahua.data.models.ReactionDetailResponse
@@ -190,6 +191,17 @@ class ChatApi(
 
     suspend fun markThreadRead(threadRootId: String, messageId: String): MarkReadResponse =
         client.post("threads/$threadRootId/read", body = ReadBody(messageId = messageId))
+
+    /**
+     * 读取 DM 对方在当前作用域内可见的最后已读回执（GET chats/{chatId}/read-receipt）。
+     *
+     * @param threadId 话题作用域；省略表示主会话。
+     */
+    suspend fun readReceipt(chatId: String, threadId: String? = null): ReadReceiptResponseDto =
+        client.get(
+            "chats/$chatId/read-receipt",
+            buildMap { threadId?.let { put("threadId", it) } },
+        )
 
     // ---- 附件 ----
 

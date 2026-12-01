@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import androidx.window.embedding.SplitController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -143,6 +144,18 @@ class MainActivity : FragmentActivity() {
         AppGraph.startStickerPrecache()
         // 登录态下补齐 FCM 推送订阅，进程被回收后仍能收到新消息通知。
         AppGraph.registerPushNotifications()
+
+        // 服务端撤销会话（session.invalidated）后，清空任务栈回到登录页：
+        // 否则后续 REST 全部 401，界面却停留在主界面。
+        lifecycleScope.launch {
+            AppGraph.store.sessionInvalidated.collect { reason ->
+                if (reason == null || isFinishing || isDestroyed) return@collect
+                val intent = Intent(this@MainActivity, net.paigu.chahua.ui.auth.AuthActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                startActivity(intent)
+                finish()
+            }
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

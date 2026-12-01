@@ -85,3 +85,8 @@ Thumbs.db
 
 #FreeFileSync
 sync.ffs_db
+
+# Agent build lock
+.agent-gradle.lock
+.agent-gradle.out
+
