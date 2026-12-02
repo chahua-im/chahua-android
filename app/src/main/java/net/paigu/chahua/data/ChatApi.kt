@@ -2,6 +2,8 @@ package net.paigu.chahua.data
 
 import java.io.InputStream
 import net.paigu.chahua.data.models.AuthTokenResponse
+import net.paigu.chahua.data.models.BulkDeleteMessagesBody
+import net.paigu.chahua.data.models.BulkDeletedDto
 import net.paigu.chahua.data.models.CreateStickerPackBody
 import net.paigu.chahua.data.models.CreateChatBody
 import net.paigu.chahua.data.models.CreateChatResponse
@@ -10,6 +12,9 @@ import net.paigu.chahua.data.models.CreateInviteBody
 import net.paigu.chahua.data.models.CreateMessageBody
 import net.paigu.chahua.data.models.CreatePinBody
 import net.paigu.chahua.data.models.FavoriteStickerListResponse
+import net.paigu.chahua.data.models.ForwardMessageBody
+import net.paigu.chahua.data.models.ForwardMessagesBody
+import net.paigu.chahua.data.models.ForwardedMessagesResponseDto
 import net.paigu.chahua.data.models.FriendAddInfoResponse
 import net.paigu.chahua.data.models.FriendRequestDto
 import net.paigu.chahua.data.models.FriendSettingsResponse
@@ -159,6 +164,49 @@ class ChatApi(
     suspend fun deleteMessage(chatId: String, messageId: String) {
         client.noContent("DELETE", "chats/$chatId/messages/$messageId")
     }
+
+    /**
+     * 批量撤回：一次事务内撤回 1～100 条（`POST /chats/{chatId}/messages/bulk-delete`）。
+     *
+     * 已撤回的消息在重试时视为成功；返回被删除的消息 ID 与是否已完成元数据对齐。
+     */
+    suspend fun bulkDeleteMessages(chatId: String, messageIds: List<String>): BulkDeletedDto =
+        client.post(
+            "chats/$chatId/messages/bulk-delete",
+            body = BulkDeleteMessagesBody(messageIds = messageIds),
+        )
+
+    // ---- 转发 ----
+
+    /**
+     * 单条转发（`POST /chats/{destChatId}/messages/{messageId}/forward`）。
+     *
+     * 保留原消息类型，只把「来源」扁平化到 `forwardedFrom`。
+     */
+    suspend fun forwardMessage(
+        destinationChatId: String,
+        sourceMessageId: String,
+        body: ForwardMessageBody,
+    ): MessageDto = client.post(
+        "chats/$destinationChatId/messages/$sourceMessageId/forward",
+        body = body,
+    )
+
+    /** 合并转发 2～100 条消息（`POST /chats/{destChatId}/messages/forward`）。 */
+    suspend fun forwardMessages(destinationChatId: String, body: ForwardMessagesBody): MessageDto =
+        client.post("chats/$destinationChatId/messages/forward", body = body)
+
+    /** 读取一条合并转发（聊天记录）里的全部原始消息。 */
+    suspend fun forwardedMessages(chatId: String, messageId: String): ForwardedMessagesResponseDto =
+        client.get("chats/$chatId/messages/$messageId/forwarded-messages")
+
+    /** 读取「转发里的转发」：按可达的消息束 ID 展开。 */
+    suspend fun forwardedBundleMessages(
+        chatId: String,
+        messageId: String,
+        bundleId: String,
+    ): ForwardedMessagesResponseDto =
+        client.get("chats/$chatId/messages/$messageId/forwarded-bundles/$bundleId/messages")
 
     suspend fun editMessage(
         chatId: String,

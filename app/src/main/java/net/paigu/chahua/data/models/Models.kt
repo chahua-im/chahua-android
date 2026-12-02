@@ -757,6 +757,8 @@ data class CreateMessageBody(
     val replyToId: String? = null,
     val replyRootId: String? = null,
     val attachmentIds: List<String> = emptyList(),
+    /** 消息元数据（当前仅链接预览）；省略时不抓取预览。 */
+    val metadata: MessageMetadataInputDto? = null,
 )
 
 /** WebSocket 事件信封：{ "type": "...", "payload": { ... } }。 */

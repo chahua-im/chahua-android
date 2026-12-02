@@ -18,12 +18,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.put
 import kotlinx.serialization.serializer
 import net.paigu.chahua.data.models.BulkDeletedDto
 import net.paigu.chahua.data.models.ChatArchiveStateDto
 import net.paigu.chahua.data.models.CreateMessageBody
+import net.paigu.chahua.data.models.ForwardMessageBody
+import net.paigu.chahua.data.models.ForwardMessagesBody
+import net.paigu.chahua.data.models.LinkPreviewDto
 import net.paigu.chahua.data.models.MessageDto
+import net.paigu.chahua.data.models.MessageMetadataInputDto
 import net.paigu.chahua.data.models.ReactionUpdateDto
 import net.paigu.chahua.data.models.ThreadUpdateDto
 import net.paigu.chahua.data.realtime.ConversationWatchManager
@@ -183,9 +190,10 @@ class ChatEngine(
         messageType: String = "text",
         stickerId: String? = null,
         clientGeneratedId: String? = null,
+        metadata: MessageMetadataInputDto? = null,
     ): Result<MessageDto> {
         val cgid = clientGeneratedId ?: "android-${UUID.randomUUID()}"
-        val body = CreateMessageBody(
+        fun body(withMetadata: MessageMetadataInputDto?) = CreateMessageBody(
             message = text,
             messageType = messageType,
             stickerId = stickerId,
@@ -193,15 +201,165 @@ class ChatEngine(
             replyToId = replyToId,
             replyRootId = replyRootId,
             attachmentIds = attachmentIds,
+            metadata = withMetadata,
         )
         return runCatching {
-            val msg = if (replyRootId.isNullOrBlank()) {
-                api.sendMessage(chatId, body)
-            } else {
-                api.sendThreadReply(chatId, replyRootId, body)
+            val msg = try {
+                sendBody(chatId, replyRootId, body(metadata))
+            } catch (e: ApiException) {
+                // 链接预览元数据与后端识别出的 URL 不一致时整条消息会被 400 拒绝；
+                // 丢到预览也不能丢消息：去掉 metadata 重试一次。
+                if (metadata != null && e.statusCode == 400 && e.message.contains("link preview", true)) {
+                    sendBody(chatId, replyRootId, body(null))
+                } else {
+                    throw e
+                }
             }
             store.onNewMessage(msg)
             msg
+        }
+    }
+
+    private suspend fun sendBody(
+        chatId: String,
+        replyRootId: String?,
+        body: CreateMessageBody,
+    ): MessageDto = if (replyRootId.isNullOrBlank()) {
+        api.sendMessage(chatId, body)
+    } else {
+        api.sendThreadReply(chatId, replyRootId, body)
+    }
+
+    /**
+     * 转发 [messages] 到 [destinationChatId]（[threadId] 非空时发进该话题）。
+     *
+     * 单条走单条转发端点（保留原消息类型），多条走合并转发（2～100 条）。
+     * 服务端拒绝需要确认的占位替换时抛 [ForwardPlaceholderRequiredException]，
+     * 由界面确认后用 [allowPlaceholders] = true 重试。
+     */
+    suspend fun forward(
+        destinationChatId: String,
+        threadId: String?,
+        messages: List<MessageDto>,
+        allowPlaceholders: Boolean = false,
+        clientGeneratedId: String? = null,
+    ): Result<MessageDto> {
+        val sources = messages.sortedBy { it.id.toLongOrNull() ?: 0L }
+        if (sources.isEmpty()) {
+            return Result.failure(IllegalArgumentException("no messages to forward"))
+        }
+        return runCatching {
+            val message = try {
+                forwardOnce(destinationChatId, threadId, sources, allowPlaceholders, clientGeneratedId)
+            } catch (e: ApiException) {
+                detectPlaceholderRequirement(e)?.let { reason ->
+                    throw ForwardPlaceholderRequiredException(reason, e)
+                }
+                throw e
+            }
+            store.onNewMessage(message)
+            message
+        }
+    }
+
+    private suspend fun forwardOnce(
+        destinationChatId: String,
+        threadId: String?,
+        sources: List<MessageDto>,
+        allowPlaceholders: Boolean,
+        clientGeneratedId: String?,
+    ): MessageDto {
+        val cgid = clientGeneratedId ?: "android-${UUID.randomUUID()}"
+        val single = sources.singleOrNull()
+        return if (single != null) {
+            api.forwardMessage(
+                destinationChatId = destinationChatId,
+                sourceMessageId = single.id,
+                body = ForwardMessageBody(
+                    sourceChatId = single.chatId,
+                    clientGeneratedId = cgid,
+                    threadId = threadId,
+                    allowPlaceholders = allowPlaceholders,
+                ),
+            )
+        } else {
+            api.forwardMessages(
+                destinationChatId = destinationChatId,
+                body = ForwardMessagesBody(
+                    sourceChatId = sources.first().chatId,
+                    messageIds = sources.map { it.id },
+                    clientGeneratedId = cgid,
+                    threadId = threadId,
+                    allowPlaceholders = allowPlaceholders,
+                ),
+            )
+        }
+    }
+
+    private fun detectPlaceholderRequirement(e: ApiException): PlaceholderReason? {
+        if (e.statusCode != 400) return null
+        val text = e.message
+        val audio = text.contains("transcoding", ignoreCase = true)
+        val nested = text.contains("nested forwarded", ignoreCase = true)
+        return when {
+            audio && nested -> PlaceholderReason.BOTH
+            audio -> PlaceholderReason.PENDING_AUDIO
+            nested -> PlaceholderReason.NESTED_FORWARD
+            else -> null
+        }
+    }
+
+    // ---- 实时通道上的请求（预览等只存在于 RPC 方法表里的能力）----
+
+    /** 实时通道当前是否可用于发起 RPC 调用。 */
+    val isRealtimeConnected: Boolean get() = activeConnection?.isOpen == true
+
+    /**
+     * 通过实时通道发起一次 RPC 调用。
+     *
+     * 未连接、超时或服务端报错时返回 null：调用方按「能力不可用」降级即可。
+     */
+    suspend fun rpcCall(
+        method: String,
+        params: JsonElement? = null,
+        timeoutMs: Long = 20_000,
+    ): JsonElement? {
+        val connection = activeConnection ?: return null
+        if (!connection.isOpen) return null
+        return try {
+            connection.callWithTimeout(method, params, timeoutMs)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.w("ChatEngine", "rpc $method failed: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * 取链接的预览草稿（`messages.previewLinks`，仅实时通道提供）。
+     *
+     * 返回的列表与 [urls] 一一对应；不可用时返回 null（发送仍会带上 enabled 意图，
+     * 由服务端在后台抓取）。
+     */
+    suspend fun previewLinks(chatId: String, urls: List<String>): List<LinkPreviewDto>? {
+        if (urls.isEmpty()) return emptyList()
+        val params = buildJsonObject {
+            put("chatId", chatId)
+            put(
+                "urls",
+                kotlinx.serialization.json.JsonArray(urls.map { JsonPrimitive(it) }),
+            )
+        }
+        val result = rpcCall("messages.previewLinks", params) ?: return null
+        return try {
+            json.decodeFromJsonElement(
+                kotlinx.serialization.builtins.ListSerializer(LinkPreviewDto.serializer()),
+                result,
+            )
+        } catch (e: Exception) {
+            AppLog.w("ChatEngine", "decode messages.previewLinks failed: ${e.message}")
+            null
         }
     }
 
@@ -497,6 +655,27 @@ class ChatEngine(
     @Serializable
     data class PingParams(val state: String)
 }
+
+/** 转发时服务端要求确认的占位替换原因。 */
+enum class PlaceholderReason {
+    /** 语音还没转码完成，转发后只能显示「[待转码语音]」。 */
+    PENDING_AUDIO,
+
+    /** 转发的消息里本身还嵌着聊天记录，无法再展开。 */
+    NESTED_FORWARD,
+
+    BOTH,
+}
+
+/**
+ * 服务端拒绝转发并要求用户确认占位替换（未转码语音 / 嵌套聊天记录）。
+ *
+ * 界面确认后用 `allowPlaceholders = true` 重试同一批消息。
+ */
+class ForwardPlaceholderRequiredException(
+    val reason: PlaceholderReason,
+    cause: Throwable? = null,
+) : Exception("forward requires placeholder confirmation: $reason", cause)
 
 internal object AppLogSinkBridge {
     @Volatile

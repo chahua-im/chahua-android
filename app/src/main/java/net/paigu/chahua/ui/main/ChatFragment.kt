@@ -311,6 +311,8 @@ private fun WideChatLayout(
                 }
                 ChatScreen(
                     viewModel = detailViewModel,
+                    chatId = chatId,
+                    threadId = selectedThreadId,
                     onBack = null,
                     onOpenGroupInfo = {
                         context.startActivity(

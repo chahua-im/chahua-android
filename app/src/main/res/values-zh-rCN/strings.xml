@@ -479,4 +479,78 @@
     <string name="add_friend_question">问题</string>
     <string name="add_friend_answer_hint">你的回答</string>
     <string name="add_friend_send">发送</string>
+
+    <!-- 阶段 1：消息能力（转发 / 多选 / 链接预览 / 已读回执 / 系统消息 / 剧透 / 代码块） -->
+    <string name="chat_code_block">代码</string>
+    <string name="chat_code_copy">复制代码</string>
+    <string name="chat_code_copied">代码已复制</string>
+
+    <string name="chat_forward">转发</string>
+    <string name="chat_select">多选</string>
+    <string name="chat_forward_unknown_user">未知用户</string>
+    <string name="chat_forwarded_from">转发自 %1$s</string>
+    <string name="chat_forwarded_records">聊天记录</string>
+    <string name="chat_forwarded_count">%1$d 条消息</string>
+    <string name="chat_forwarded_unavailable">聊天记录已无法访问。</string>
+    <string name="chat_forward_select_title">转发到</string>
+    <string name="chat_forward_search_hint">搜索会话</string>
+    <string name="chat_forward_empty">暂无可选的会话</string>
+    <string name="chat_forward_pending_count">转发 %1$d 条消息</string>
+    <string name="chat_forward_comment_hint">附言</string>
+    <string name="chat_forward_change_target">更换转发目标</string>
+    <string name="chat_forward_cancel">取消转发</string>
+    <string name="chat_forward_confirm_title">确认转发</string>
+    <string name="chat_forward_confirm_pending_audio">尚未完成转码的语音将替换为「[待转码语音]」，无法播放，之后也不会自动恢复。是否继续转发？</string>
+    <string name="chat_forward_confirm_nested">嵌套过深的聊天记录将替换为「[聊天记录]」，无法展开。是否继续转发？</string>
+    <string name="chat_forward_confirm_both">尚未完成转码的语音和嵌套过深的聊天记录将分别替换为「[待转码语音]」和「[聊天记录]」，无法播放或展开。是否继续转发？</string>
+    <string name="chat_forward_continue">继续转发</string>
+    <string name="chat_forward_invalid">所选消息已无法转发，请关闭窗口后重新选择。</string>
+    <string name="chat_forward_failed">转发失败：%1$s</string>
+    <string name="chat_forward_done">已转发</string>
+
+    <string name="chat_selection_count">已选 %1$d 条</string>
+    <string name="chat_selection_recall">撤回</string>
+    <string name="chat_selection_cancel">取消</string>
+    <string name="chat_selection_range">选择到这里（+%1$d）</string>
+    <string name="chat_selection_limit">一次最多转发 %1$d 条消息。</string>
+    <string name="chat_selection_select_limit">一次最多选择 %1$d 条消息。</string>
+    <string name="chat_selection_recall_title">撤回消息</string>
+    <string name="chat_selection_recall_confirm">确定撤回选中的 %1$d 条消息？撤回后，其他成员将无法查看这些消息。</string>
+    <string name="chat_selection_recall_confirm_dm">确定撤回选中的 %1$d 条消息？撤回后，对方将无法查看这些消息。</string>
+    <string name="chat_selection_recalled">已撤回 %1$d 条消息</string>
+    <string name="chat_selection_recall_partial">已撤回 %1$d 条，%2$d 条未能撤回，请重试。</string>
+    <string name="chat_selection_recall_failed">撤回失败：%1$s</string>
+
+    <string name="chat_message_deleted">消息已删除</string>
+    <string name="chat_placeholder_pending_audio">[待转码语音]</string>
+    <string name="chat_placeholder_nested_forward">[聊天记录]</string>
+    <string name="chat_placeholder_unknown">[无法显示的消息]</string>
+
+    <string name="chat_system_joined">加入了群聊</string>
+    <string name="chat_system_left">退出了群聊</string>
+    <string name="chat_system_added">邀请 %1$s 加入了群聊</string>
+    <string name="chat_system_removed">将 %1$s 移出了群聊</string>
+    <string name="chat_system_pinned">置顶了 %1$s</string>
+    <string name="chat_system_unpinned">取消了置顶 %1$s</string>
+    <string name="chat_system_thread_pinned">在本话题中置顶了 %1$s</string>
+    <string name="chat_system_thread_unpinned">在本话题中取消了置顶 %1$s</string>
+    <string name="chat_system_accepted">接受了好友申请 %1$s</string>
+    <string name="chat_system_message_label">一条消息</string>
+    <string name="chat_system_someone">有人</string>
+
+    <string name="chat_invite_card_title">群聊邀请</string>
+    <string name="chat_invite_view">查看群资料并加入</string>
+    <string name="chat_invite_loading">正在加载邀请…</string>
+    <string name="chat_invite_failed">邀请加载失败</string>
+    <string name="chat_invite_expired">邀请已过期</string>
+    <string name="chat_invite_revoked">邀请已撤销</string>
+    <string name="chat_invite_used">邀请已使用</string>
+
+    <string name="chat_link_preview_loading">正在加载预览…</string>
+    <string name="chat_link_preview_off">已关闭预览</string>
+    <string name="chat_link_preview_share">[分享]</string>
+    <string name="chat_link_preview_count">%1$d 个链接</string>
+    <string name="chat_read_receipt_read">已读</string>
+    <string name="chat_preview_invite">[邀请]</string>
+    <string name="chat_preview_forwarded">[聊天记录]</string>
 </resources>

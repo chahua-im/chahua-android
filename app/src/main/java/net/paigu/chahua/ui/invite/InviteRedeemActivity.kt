@@ -64,14 +64,20 @@ class InviteRedeemActivity : ComponentActivity() {
     companion object {
         const val EXTRA_CHAT_ID = "chat_id"
         const val EXTRA_CHAT_NAME = "chat_name"
+        const val EXTRA_INVITE_CODE = "invite_code"
 
-        fun createIntent(context: Context): Intent =
+        fun createIntent(context: Context, inviteCode: String? = null): Intent =
             Intent(context, InviteRedeemActivity::class.java)
+                .putExtra(EXTRA_INVITE_CODE, inviteCode)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // 从聊天里的邀请卡片进入时，邀请码已确定：预填并查询群资料。
+        intent.getStringExtra(EXTRA_INVITE_CODE)
+            ?.takeIf { it.isNotBlank() }
+            ?.let(viewModel::prefill)
         setContent {
             ChahuaTheme {
                 InviteRedeemScreen(

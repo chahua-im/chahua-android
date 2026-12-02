@@ -18,6 +18,15 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import net.paigu.chahua.data.models.MessageDto
+import net.paigu.chahua.data.models.ChatDto
+import net.paigu.chahua.data.models.MAX_BULK_DELETE_MESSAGES
+import net.paigu.chahua.data.models.MAX_FORWARD_MESSAGES
+import net.paigu.chahua.data.models.MessageMetadataInputDto
+import net.paigu.chahua.data.models.LinkPreviewDto
+import net.paigu.chahua.data.models.canForward
+import net.paigu.chahua.data.models.canSelect
+import net.paigu.chahua.data.LinkPreviewUrls
+import net.paigu.chahua.data.ForwardPlaceholderRequiredException
 import net.paigu.chahua.data.models.MemberSummaryDto
 import net.paigu.chahua.data.models.FriendAddInfoResponse
 import net.paigu.chahua.data.models.PinDto
@@ -66,6 +75,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val quickReactionEmojis: StateFlow<List<String>> = AppGraph.settings.settingsState
         .map { it.quickReactionEmojis() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppGraph.settings.snapshot().quickReactionEmojis())
+
+    /** 跨页面存活的待转发状态（选择目标后可能跳到目标会话再确认发送）。 */
+    val pendingForward = store.pendingForward
+
+    /** 已加载的会话列表（转发目标选择器使用）。 */
+    val chats: StateFlow<List<ChatDto>> = store.chats
+
+    /** 私聊里对方可见的最后已读消息 ID；群聊或不可见时为 null。 */
+    val readReceiptId: StateFlow<String?> = combine(store.readReceipts, _chatId) { receipts, chatId ->
+        chatId?.let { receipts[it] }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** 多选锚点：用于「选择到这里」扩选。 */
+    private var selectionAnchor: String? = null
+
+    /** 已随转发一起发送过的附言（避免占位确认重试时重复发一遍）。 */
+    private var pendingForwardCommentSent = false
 
     private var initialized = false
     private var currentKey: String? = null
@@ -119,6 +145,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             threadReplyCount = replyCount,
             title = title,
         )
+        selectionAnchor = null
+        pendingForwardCommentSent = false
         // 消息增量同步：当前会话优先重放，并订阅它的绝对未读/已读状态。
         AppGraph.messageSync.setPriorityChat(chatId)
         AppGraph.conversationWatches.watchStateScopes(
@@ -171,6 +199,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         peer = info.peer,
                         title = dmTitle ?: if (title.isBlank() || title == chatId) info.name else title,
                     )
+                    if (info.kind == "dm") {
+                        // 私聊已读回执：进入会话时取一次对端可见游标，之后靠事件 + REST 刷新。
+                        runCatching { api.readReceipt(chatId, threadId) }
+                            .onSuccess { receipt -> store.setReadReceipt(chatId, receipt.lastReadMessageId) }
+                    }
                 }
             refreshPins(chatId)
         }
@@ -526,6 +559,276 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.value = _uiState.value.copy(error = null)
     }
 
+    /** 消费一次性成功提示（界面 toast 后调用）。 */
+    fun consumeNotice() {
+        _uiState.value = _uiState.value.copy(notice = null)
+    }
+
+    // ---- 链接预览（草稿阶段） ----
+
+    /**
+     * 草稿正文变化时刷新链接预览：只对新增的 URL 走一次 `messages.previewLinks`
+     * （实时通道未连接时静默失败；发送仍会带上 enabled 意图交给服务端抓取）。
+     */
+    fun loadDraftLinkPreviews(text: String) {
+        val chatId = _chatId.value ?: return
+        val urls = LinkPreviewUrls.extract(text)
+        if (urls.isEmpty()) {
+            if (_uiState.value.linkPreviews.isNotEmpty()) {
+                _uiState.value = _uiState.value.copy(linkPreviews = emptyMap())
+            }
+            return
+        }
+        val known = _uiState.value.linkPreviews.keys
+        val stale = _uiState.value.linkPreviews.filterKeys { it !in urls }
+        if (stale.isNotEmpty()) {
+            _uiState.value = _uiState.value.copy(linkPreviews = _uiState.value.linkPreviews - stale.keys)
+        }
+        val missing = urls.filterNot { it in known }
+        if (missing.isEmpty()) return
+        viewModelScope.launch {
+            val previews = engine.previewLinks(chatId, missing) ?: return@launch
+            val merged = _uiState.value.linkPreviews + previews.associateBy { it.url }
+            _uiState.value = _uiState.value.copy(linkPreviews = merged.filterKeys { it in urls })
+        }
+    }
+
+    /** 开启 / 关闭某条链接的预览。 */
+    fun toggleLinkPreview(url: String) {
+        val disabled = _uiState.value.disabledLinkPreviews
+        _uiState.value = _uiState.value.copy(
+            disabledLinkPreviews = if (url in disabled) disabled - url else disabled + url,
+        )
+    }
+
+    /** 发送时提交的链接预览元数据；没有可预览链接时为 null。 */
+    private fun draftMetadata(text: String?): MessageMetadataInputDto? =
+        LinkPreviewUrls.metadataFor(text, _uiState.value.disabledLinkPreviews)
+
+    // ---- 多选 ----
+
+    /** 进入多选模式；带 [messageId] 时同时选中该条。 */
+    fun enterSelection(messageId: String? = null) {
+        selectionAnchor = messageId
+        _uiState.value = _uiState.value.copy(
+            selectionMode = true,
+            selectedIds = messageId?.let { setOf(it) } ?: emptySet(),
+            replyTarget = null,
+            forwardPickerOpen = false,
+        )
+    }
+
+    fun exitSelection() {
+        selectionAnchor = null
+        _uiState.value = _uiState.value.copy(selectionMode = false, selectedIds = emptySet())
+    }
+
+    fun toggleSelection(messageId: String) {
+        val current = _uiState.value.selectedIds
+        val next = if (messageId in current) current - messageId else current + messageId
+        if (next.size > MAX_BULK_DELETE_MESSAGES) {
+            setError(getString(R.string.chat_selection_select_limit, MAX_BULK_DELETE_MESSAGES))
+            return
+        }
+        selectionAnchor = messageId
+        _uiState.value = _uiState.value.copy(selectedIds = next)
+    }
+
+    /**
+     * 「选择到这里」：把锚点到目标之间的可选中消息并入选区（跳过系统消息与已删除）。
+     */
+    fun extendSelectionTo(messageId: String) {
+        val anchorId = selectionAnchor ?: return
+        val list = _messages.value.mapNotNull { (it as? ChatItem.Server)?.message }
+        val anchorIndex = list.indexOfFirst { it.id == anchorId }
+        val targetIndex = list.indexOfFirst { it.id == messageId }
+        if (anchorIndex < 0 || targetIndex < 0) return
+        val range = if (anchorIndex <= targetIndex) {
+            list.subList(anchorIndex, targetIndex + 1)
+        } else {
+            list.subList(targetIndex, anchorIndex + 1)
+        }
+        val ids = range.filter { it.canSelect }.map { it.id }
+        val merged = _uiState.value.selectedIds + ids
+        if (merged.size > MAX_BULK_DELETE_MESSAGES) {
+            setError(getString(R.string.chat_selection_select_limit, MAX_BULK_DELETE_MESSAGES))
+        }
+        selectionAnchor = messageId
+        _uiState.value = _uiState.value.copy(selectedIds = merged)
+    }
+
+    /** 选中的消息（按时间顺序）。 */
+    fun selectedMessages(): List<MessageDto> {
+        val ids = _uiState.value.selectedIds
+        return _messages.value.mapNotNull { (it as? ChatItem.Server)?.message }
+            .filter { it.id in ids }
+            .sortedBy { it.id.toLongOrNull() ?: 0L }
+    }
+
+    /**
+     * 批量撤回选中的消息（服务端一次事务，最多 100 条）。
+     *
+     * 已撤回的消息在重试时视为成功；`complete=false` 说明元数据还没对齐，补拉一次窗口。
+     */
+    fun recallSelected() {
+        val chatId = _chatId.value ?: return
+        val threadId = _threadId.value
+        val ids = _uiState.value.selectedIds.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            runCatching { api.bulkDeleteMessages(chatId, ids) }
+                .onSuccess { payload ->
+                    store.removeMessages(chatId, threadId, ids)
+                    payload.threadRootIds?.forEach { rootId -> store.removeMessages(chatId, rootId, ids) }
+                    exitSelection()
+                    setNotice(getString(R.string.chat_selection_recalled, ids.size))
+                    if (payload.complete != true) loadMessages()
+                }
+                .onFailure {
+                    setError(getString(R.string.chat_selection_recall_failed, it.message))
+                }
+        }
+    }
+
+    // ---- 转发 ----
+
+    /** 从消息菜单发起单条转发：先选目标会话。 */
+    fun startForward(message: MessageDto) = startForward(listOf(message))
+
+    /** 从多选 / 消息菜单发起转发：校验后打开目标选择器。 */
+    fun startForward(messages: List<MessageDto>) {
+        val chatId = _chatId.value ?: return
+        val sources = messages
+            .filter { it.canForward && it.chatId == chatId }
+            .distinctBy { it.id }
+            .sortedBy { it.id.toLongOrNull() ?: 0L }
+        if (sources.isEmpty()) {
+            setError(getString(R.string.chat_forward_invalid))
+            return
+        }
+        if (sources.size > MAX_FORWARD_MESSAGES) {
+            setError(getString(R.string.chat_selection_limit, MAX_FORWARD_MESSAGES))
+            return
+        }
+        store.setPendingForward(sources, chatId, _threadId.value)
+        pendingForwardCommentSent = false
+        _uiState.value = _uiState.value.copy(
+            forwardPickerOpen = true,
+            selectionMode = false,
+            selectedIds = emptySet(),
+            forwardPlaceholderConfirm = null,
+        )
+        selectionAnchor = null
+    }
+
+    /** 已有多选结果时直接转发这批消息。 */
+    fun forwardSelection() = startForward(selectedMessages())
+
+    fun openForwardPicker() {
+        if (store.pendingForward.value == null) return
+        _uiState.value = _uiState.value.copy(forwardPickerOpen = true)
+    }
+
+    fun closeForwardPicker() {
+        _uiState.value = _uiState.value.copy(forwardPickerOpen = false)
+    }
+
+    /**
+     * 选定转发目标；目标会话/话题由调用方负责跳转（同会话时直接留在本页输入附言）。
+     */
+    fun chooseForwardTarget(targetChatId: String, targetThreadId: String?) {
+        val pending = store.pendingForward.value ?: return
+        store.setPendingForward(pending.sources, targetChatId, targetThreadId)
+        pendingForwardCommentSent = false
+        _uiState.value = _uiState.value.copy(forwardPickerOpen = false)
+    }
+
+    fun cancelPendingForward() {
+        store.clearPendingForward()
+        pendingForwardCommentSent = false
+        _uiState.value = _uiState.value.copy(forwardPickerOpen = false, forwardPlaceholderConfirm = null)
+    }
+
+    /** 当前会话是否就是待转发目标（决定输入区是否进入「附言」模式）。 */
+    fun pendingForwardForCurrent(): PendingForward? {
+        val pending = store.pendingForward.value ?: return null
+        return pending.takeIf {
+            it.targetChatId == _chatId.value && it.targetThreadId == _threadId.value
+        }
+    }
+
+    /**
+     * 提交待转发：先发附言（若填写），再转发来源消息。
+     *
+     * 服务端要求确认占位替换时把原因写入 [ChatUiState.forwardPlaceholderConfirm]，
+     * 界面确认后调用 [confirmForwardPlaceholders] 重试。
+     */
+    fun sendPendingForward(comment: String) {
+        val pending = store.pendingForward.value ?: return
+        submitForward(pending, comment.trim(), allowPlaceholders = false)
+    }
+
+    /** 用户确认「占位替换」后继续转发（附言已发过则不再重复）。 */
+    fun confirmForwardPlaceholders() {
+        val pending = store.pendingForward.value ?: return
+        _uiState.value = _uiState.value.copy(forwardPlaceholderConfirm = null)
+        submitForward(pending, "", allowPlaceholders = true)
+    }
+
+    fun dismissForwardPlaceholderConfirm() {
+        _uiState.value = _uiState.value.copy(forwardPlaceholderConfirm = null)
+    }
+
+    private fun submitForward(pending: PendingForward, comment: String, allowPlaceholders: Boolean) {
+        if (pending.sources.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                if (comment.isNotBlank() && !pendingForwardCommentSent) {
+                    engine.sendMessage(
+                        chatId = pending.targetChatId,
+                        text = comment,
+                        replyRootId = pending.targetThreadId,
+                        metadata = draftMetadata(comment),
+                    ).getOrThrow()
+                    pendingForwardCommentSent = true
+                }
+                engine.forward(
+                    destinationChatId = pending.targetChatId,
+                    threadId = pending.targetThreadId,
+                    messages = pending.sources,
+                    allowPlaceholders = allowPlaceholders,
+                )
+                    .onSuccess {
+                        store.clearPendingForward()
+                        pendingForwardCommentSent = false
+                        _uiState.value = _uiState.value.copy(
+                            forwardPlaceholderConfirm = null,
+                            notice = getString(R.string.chat_forward_done),
+                        )
+                    }
+                    .onFailure { error ->
+                        if (error is ForwardPlaceholderRequiredException) {
+                            _uiState.value = _uiState.value.copy(
+                                forwardPlaceholderConfirm = error.reason.name,
+                            )
+                        } else {
+                            setError(getString(R.string.chat_forward_failed, error.message))
+                        }
+                    }
+            } catch (e: Exception) {
+                setError(getString(R.string.chat_forward_failed, e.message))
+            }
+        }
+    }
+
+    private fun setError(message: String) {
+        _uiState.value = _uiState.value.copy(error = message)
+    }
+
+    private fun setNotice(message: String) {
+        _uiState.value = _uiState.value.copy(notice = message)
+    }
+
     fun myUid(): Int = AppGraph.session.snapshot().me?.uid ?: -1
 
     fun myUser(): UserDto = AppGraph.session.snapshot().me?.let {
@@ -559,6 +862,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 replyToId = reply?.id,
                 replyRootId = threadId,
                 clientGeneratedId = pending.clientGeneratedId,
+                metadata = draftMetadata(text),
             )
                 .onSuccess { removePending(pending.clientGeneratedId) }
                 .onFailure {
@@ -734,6 +1038,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     attachmentIds = listOf(upload.attachmentId),
                     messageType = if (isFile) "file" else "text",
                     clientGeneratedId = created.clientGeneratedId,
+                    metadata = if (isFile) null else draftMetadata(text),
                 )
                     .onSuccess { removePending(created.clientGeneratedId) }
                     .onFailure {
@@ -810,6 +1115,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     replyRootId = threadId,
                     attachmentIds = uploadedIds,
                     clientGeneratedId = created.clientGeneratedId,
+                    metadata = draftMetadata(text),
                 )
                     .onSuccess { removePending(created.clientGeneratedId) }
                     .onFailure {
