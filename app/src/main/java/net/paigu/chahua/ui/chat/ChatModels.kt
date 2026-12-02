@@ -76,6 +76,11 @@ data class ChatUiState(
     val disabledLinkPreviews: Set<String> = emptySet(),
     /** 一次性提示（成功类），展示后清空。 */
     val notice: String? = null,
+    /** 未读分隔线画在这条消息之前；进入会话时按已读位置取一次，之后固定不动。 */
+    val unreadDividerBeforeId: String? = null,
+    /** 当前窗口之外还有更新的消息（`newerCursor` 非空）。 */
+    val hasNewer: Boolean = false,
+    val loadingNewer: Boolean = false,
 )
 
 data class StickerPanelUiState(

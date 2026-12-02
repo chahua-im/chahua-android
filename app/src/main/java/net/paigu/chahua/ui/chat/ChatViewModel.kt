@@ -112,6 +112,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** 已随转发一起发送过的附言（避免占位确认重试时重复发一遍）。 */
     private var pendingForwardCommentSent = false
 
+    /** 未读分隔线是否已在本次进入会话时取过（之后不再随阅读移动）。 */
+    private var unreadDividerCaptured = false
+
     private var initialized = false
     private var currentKey: String? = null
     private var messageJob: Job? = null
@@ -169,6 +172,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         )
         selectionAnchor = null
         pendingForwardCommentSent = false
+        unreadDividerCaptured = false
         // 消息增量同步：当前会话优先重放，并订阅它的绝对未读/已读状态。
         AppGraph.messageSync.setPriorityChat(chatId)
         AppGraph.conversationWatches.watchStateScopes(
@@ -519,6 +523,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
                 .onSuccess { resp ->
                     store.setMessages(chatId, threadId, resp.messages)
+                    captureUnreadDivider(chatId, threadId, resp.messages)
+                    _uiState.value = _uiState.value.copy(
+                        hasNewer = resp.newerCursor != null,
+                    )
                     resp.messages.lastOrNull()?.let { markRead(it.id) }
                     val target = resolveInitialScrollTarget(chatId, threadId)
                     val currentTarget = _uiState.value.scrollToMessageId
@@ -530,6 +538,65 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.value = _uiState.value.copy(error = it.message)
                 }
             _uiState.value = _uiState.value.copy(loading = false)
+        }
+    }
+
+    /**
+     * 未读分隔线：进入会话时按服务端的已读位置取一次「第一条未读」，之后固定不动。
+     *
+     * 这样在阅读过程中（本地已标记已读）分隔线不会追着最新消息跑；重新进入会话才重新取。
+     */
+    private fun captureUnreadDivider(chatId: String, threadId: String?, messages: List<MessageDto>) {
+        if (unreadDividerCaptured) return
+        unreadDividerCaptured = true
+        val lastRead = lastReadIdFor(chatId, threadId) ?: return
+        val firstUnread = messages.firstOrNull { compareIds(it.id, lastRead) > 0 } ?: return
+        _uiState.value = _uiState.value.copy(unreadDividerBeforeId = firstUnread.id)
+    }
+
+    private fun lastReadIdFor(chatId: String, threadId: String?): String? =
+        if (threadId.isNullOrBlank()) {
+            store.chats.value.firstOrNull { it.id == chatId }?.lastReadMessageId
+        } else {
+            store.threads.value
+                .firstOrNull { it.chatId == chatId && it.threadRootMessage?.id == threadId }
+                ?.lastReadMessageId
+        }
+
+    private fun compareIds(a: String, b: String): Int {
+        val left = a.toLongOrNull()
+        val right = b.toLongOrNull()
+        return if (left != null && right != null) left.compareTo(right) else a.compareTo(b)
+    }
+
+    /**
+     * 向下补页：把比当前窗口更新的一批消息取回来（跳进历史后再回到最新时使用）。
+     *
+     * 与 [loadOlder] 对称，优先走与游标一致的消息同步页，失败回退 REST。
+     */
+    fun loadNewer() {
+        val chatId = _chatId.value ?: return
+        val threadId = _threadId.value
+        val current = store.messages.value[store.timelineKey(chatId, threadId)].orEmpty()
+        val newest = current.lastOrNull() ?: return
+        if (_uiState.value.loadingNewer) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(loadingNewer = true)
+            runCatching {
+                syncPage(chatId, threadId, after = newest.id, max = 50)
+                    ?: api.messages(chatId = chatId, threadId = threadId, after = newest.id, max = 50)
+            }
+                .onSuccess { resp ->
+                    if (resp.messages.isNotEmpty()) {
+                        store.appendMessages(chatId, threadId, resp.messages)
+                        resp.messages.lastOrNull()?.let { markRead(it.id) }
+                    }
+                    _uiState.value = _uiState.value.copy(hasNewer = resp.newerCursor != null)
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(error = it.message)
+                }
+            _uiState.value = _uiState.value.copy(loadingNewer = false)
         }
     }
 
@@ -564,6 +631,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         chatId: String,
         threadId: String?,
         before: String? = null,
+        after: String? = null,
         around: String? = null,
         max: Int = 100,
     ): ListMessagesResponse? {
@@ -574,6 +642,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 chatId = chatId,
                 threadId = threadId,
                 before = before,
+                after = after,
                 around = around,
                 max = max,
             )?.page

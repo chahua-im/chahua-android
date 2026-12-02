@@ -574,4 +574,6 @@
     <string name="time_format_clock">HH:mm</string>
     <string name="time_format_month_day">MMM d</string>
     <string name="time_format_year_month_day">MMM d, yyyy</string>
+    <string name="conversation_unread_below">Unread messages below</string>
+    <string name="conversation_load_newer">Load newer messages</string>
 </resources>

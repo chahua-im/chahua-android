@@ -189,6 +189,8 @@ import net.paigu.chahua.ui.common.UserAvatar
 import net.paigu.chahua.ui.common.UserProfileDialog
 import net.paigu.chahua.ui.common.formatTime
 import net.paigu.chahua.ui.common.groupPresenceText
+import net.paigu.chahua.ui.common.localDateOf
+import net.paigu.chahua.ui.common.messagePreviewText
 import net.paigu.chahua.ui.common.presenceText
 import net.paigu.chahua.ui.common.messagePreviewText
 import net.paigu.chahua.ui.common.renderMentionsAsText
@@ -220,6 +222,7 @@ import java.time.Instant
 import java.util.Base64
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -775,6 +778,37 @@ internal fun ChatScreen(
     LaunchedEffect(needOlder) {
         if (needOlder) viewModel.loadOlder()
     }
+
+    // 浮动日期：滚动时在顶部显示当前可见消息的日期，停止滚动 1.2s 后淡出。
+    val shortDayPattern = stringResource(R.string.time_format_month_day)
+    val fullDayPattern = stringResource(R.string.time_format_year_month_day)
+    val todayForDate = remember { java.time.LocalDate.now() }
+    fun dayLabel(iso: String?): String? {
+        val date = localDateOf(iso) ?: return null
+        val pattern = if (date.year == todayForDate.year) shortDayPattern else fullDayPattern
+        return date.format(java.time.format.DateTimeFormatter.ofPattern(pattern, java.util.Locale.getDefault()))
+    }
+    var floatingDateText by remember { mutableStateOf<String?>(null) }
+    var floatingDateVisible by remember { mutableStateOf(false) }
+    val messagesForDate by rememberUpdatedState(messages)
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.isScrollInProgress }
+            .collectLatest { (index, scrolling) ->
+                val item = messagesForDate.getOrNull(messagesForDate.lastIndex - index)
+                val iso = when (item) {
+                    is ChatItem.Server -> item.message.createdAt
+                    is ChatItem.Pending -> item.pending.createdAt
+                    else -> null
+                }
+                dayLabel(iso)?.let { floatingDateText = it }
+                if (scrolling) {
+                    floatingDateVisible = true
+                } else {
+                    delay(1_200)
+                    floatingDateVisible = false
+                }
+            }
+    }
     // 视频预缓存：停留在包含视频的消息上约 1.3 秒（期间画面不再变化）后自动开始缓存；
     // 快速滑过不会触发，设置里可整体关闭以省流量；计费网络下是否自动缓存另有一项开关。
     val currentMessages by rememberUpdatedState(messages)
@@ -1320,6 +1354,11 @@ internal fun ChatScreen(
                                 top = if (grouping && sameSenderWithPrevious) 0.dp else 6.dp,
                             )
                             .animateItem()
+                        // 未读分隔线：进入会话时按服务端已读位置取一次，阅读过程中固定不动。
+                        val showUnreadDivider = item is ChatItem.Server &&
+                            item.message.id == uiState.unreadDividerBeforeId
+                        Column {
+                            if (showUnreadDivider) UnreadDivider()
                         when (item) {
                             is ChatItem.Server -> if (item.message.messageType == "system") {
                                 // 系统消息：居中一行本地化文案，点击跳转被指向的消息 / 用户。
@@ -1478,6 +1517,37 @@ internal fun ChatScreen(
                                 onAvatarClick = { profileUser = it },
                             )
                         }
+                        }
+                    }
+                    // 向下补页：reverseLayout 下 index 0 在视觉底部，只有窗口之外
+                    // 还有更新消息（newerCursor 非空）时才出现。
+                    if (uiState.hasNewer) {
+                        item(key = "load_newer") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (uiState.loadingNewer) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    TextButton(onClick = { viewModel.loadNewer() }) {
+                                        Icon(
+                                            Icons.Filled.ArrowDownward,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(stringResource(R.string.conversation_load_newer))
+                                    }
+                                }
+                            }
+                        }
                     }
                     if (uiState.loadingOlder) {
                         item(key = "loading_older") {
@@ -1499,6 +1569,14 @@ internal fun ChatScreen(
                             .padding(horizontal = 12.dp, vertical = 4.dp),
                     )
                 }
+                // 浮动日期压在置顶横幅下方，避免两块浮层重叠。
+                FloatingDateLabel(
+                    text = floatingDateText,
+                    visible = floatingDateVisible,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = if (uiState.pins.isNotEmpty() && !uiState.threadMode) 60.dp else 6.dp),
+                )
             }
             if (!nearBottom) {
                 FloatingActionButton(
