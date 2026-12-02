@@ -73,6 +73,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Bookmark
@@ -389,6 +390,8 @@ internal fun ChatScreen(
     val readReceiptId by viewModel.readReceiptId.collectAsState()
     val peerPresence by viewModel.peerPresence.collectAsState()
     val groupPresence by viewModel.groupPresence.collectAsState()
+    val mentionJumpIds by viewModel.mentionJumpIds.collectAsState()
+    val reactionJumpIds by viewModel.reactionJumpIds.collectAsState()
     // 「N 分钟前」这类文案需要按时间推进重算：每 30 秒刷新一次时间戳即可。
     var presenceNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -1587,23 +1590,45 @@ internal fun ChatScreen(
                         .padding(top = if (uiState.pins.isNotEmpty() && !uiState.threadMode) 60.dp else 6.dp),
                 )
             }
-            if (!nearBottom) {
-                FloatingActionButton(
-                    onClick = {
-                        scope.launch { listState.scrollToItem(0) }
-                    },
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 12.dp, bottom = 12.dp)
-                        .size(40.dp),
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.primary,
-                    shape = CircleShape,
-                ) {
-                    Icon(
-                        Icons.Filled.ArrowDownward,
-                        contentDescription = stringResource(R.string.chat_jump_to_latest),
+            // 右下角浮层：未读 @ / 未读表态 / 回到最新，按可用性从下往上堆叠。
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 12.dp, bottom = 12.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (reactionJumpIds.isNotEmpty()) {
+                    TargetJumpButton(
+                        icon = Icons.Filled.Favorite,
+                        count = reactionJumpIds.size,
+                        contentDescription = stringResource(R.string.chat_jump_reactions),
+                        onClick = { viewModel.jumpToNextReaction() },
                     )
+                }
+                if (mentionJumpIds.isNotEmpty()) {
+                    TargetJumpButton(
+                        icon = Icons.Filled.AlternateEmail,
+                        count = mentionJumpIds.size,
+                        contentDescription = stringResource(R.string.chat_jump_mentions),
+                        onClick = { viewModel.jumpToNextMention() },
+                    )
+                }
+                if (!nearBottom) {
+                    FloatingActionButton(
+                        onClick = {
+                            scope.launch { listState.scrollToItem(0) }
+                        },
+                        modifier = Modifier.size(40.dp),
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.primary,
+                        shape = CircleShape,
+                    ) {
+                        Icon(
+                            Icons.Filled.ArrowDownward,
+                            contentDescription = stringResource(R.string.chat_jump_to_latest),
+                        )
+                    }
                 }
             }
         }

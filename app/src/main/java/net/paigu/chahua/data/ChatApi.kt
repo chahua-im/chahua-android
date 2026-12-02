@@ -1,6 +1,7 @@
 package net.paigu.chahua.data
 
 import java.io.InputStream
+import net.paigu.chahua.data.models.AcknowledgeReactionsBody
 import net.paigu.chahua.data.models.AuthTokenResponse
 import net.paigu.chahua.data.models.BulkDeleteMessagesBody
 import net.paigu.chahua.data.models.BulkDeletedDto
@@ -60,6 +61,9 @@ import net.paigu.chahua.data.models.UpdateGroupBody
 import net.paigu.chahua.data.models.UpdateStickerPackOrderItemBody
 import net.paigu.chahua.data.models.UpdateStickerPackOrderRequest
 import net.paigu.chahua.data.models.UpdateFriendSettingsBody
+import net.paigu.chahua.data.models.UnreadMentionIdsResponse
+import net.paigu.chahua.data.models.UnreadReactionIdsResponse
+import net.paigu.chahua.data.models.UnreadReactionsAckResponse
 import net.paigu.chahua.data.models.UploadUrlRequest
 import net.paigu.chahua.data.models.UploadUrlResponse
 
@@ -239,6 +243,51 @@ class ChatApi(
 
     suspend fun markThreadRead(threadRootId: String, messageId: String): MarkReadResponse =
         client.post("threads/$threadRootId/read", body = ReadBody(messageId = messageId))
+
+    // ---- 未读 @ / 表态 ----
+
+    /** 未读 @ 提及的消息 ID（群聊有效；最新在前）。 */
+    suspend fun unreadMentions(
+        chatId: String,
+        threadId: String? = null,
+        max: Int = 100,
+    ): UnreadMentionIdsResponse = client.get(
+        "chats/$chatId/mentions",
+        buildMap {
+            put("max", max.toString())
+            threadId?.let { put("threadId", it) }
+        },
+    )
+
+    /** 有未读表态的消息 ID 与快照边界（含自己在群/私聊里被表态的消息）。 */
+    suspend fun unreadReactions(
+        chatId: String,
+        threadId: String? = null,
+        after: String? = null,
+        max: Int = 100,
+    ): UnreadReactionIdsResponse = client.get(
+        "chats/$chatId/reactions",
+        buildMap {
+            put("max", max.toString())
+            threadId?.let { put("threadId", it) }
+            after?.let { put("after", it) }
+        },
+    )
+
+    /**
+     * 推进表态已读游标（`POST /chats/{chatId}/reactions/ack`）。
+     *
+     * [readThrough] 省略表示「ack 到当前时间」——离开会话时使用；
+     * 返回推进后剩余的未读表态数。
+     */
+    suspend fun acknowledgeReactions(
+        chatId: String,
+        readThrough: String? = null,
+        threadId: String? = null,
+    ): UnreadReactionsAckResponse = client.post(
+        "chats/$chatId/reactions/ack",
+        body = AcknowledgeReactionsBody(readThrough = readThrough, threadId = threadId),
+    )
 
     /**
      * 读取 DM 对方在当前作用域内可见的最后已读回执（GET chats/{chatId}/read-receipt）。

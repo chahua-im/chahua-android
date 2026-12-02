@@ -106,6 +106,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** `presence.watch` 的调用方标识（切换会话时整体替换）。 */
     private val presenceOwner = Any()
 
+    /** 未读 @ 提及的目标消息（新→旧），点一次跳到下一条更早的。 */
+    private val _mentionJumpIds = MutableStateFlow<List<String>>(emptyList())
+    val mentionJumpIds: StateFlow<List<String>> = _mentionJumpIds.asStateFlow()
+
+    /** 有未读表态的目标消息（新→旧）。 */
+    private val _reactionJumpIds = MutableStateFlow<List<String>>(emptyList())
+    val reactionJumpIds: StateFlow<List<String>> = _reactionJumpIds.asStateFlow()
+
+    /** 本次进入会话拿到的表态快照边界；离开时回传给 ack 接口。 */
+    private var reactionReadThrough: String? = null
+
     /** 多选锚点：用于「选择到这里」扩选。 */
     private var selectionAnchor: String? = null
 
@@ -160,6 +171,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _chatId.value = chatId
         _threadId.value = threadId
         _peerUid.value = null
+        _mentionJumpIds.value = emptyList()
+        _reactionJumpIds.value = emptyList()
+        reactionReadThrough = null
         // 切换会话时先释放上一个会话的在线状态订阅。
         AppGraph.presence.unwatch(presenceOwner)
         _pending.value = emptyList()
@@ -237,11 +251,64 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         // 群聊：订阅聚合在线人数（成员数 / 在线数），标题第二行直接展示。
                         AppGraph.presence.watch(presenceOwner, PresenceScope(chatIds = listOf(chatId)))
                     }
+                    refreshUnreadTargets()
                 }
             refreshPins(chatId)
         }
         loadMessages()
         initialMessageId?.let { jumpToMessage(it) }
+        // 定向通知（@ / 回复 / 表态）到达时刷新跳转目标列表。
+        viewModelScope.launch {
+            store.notificationEvents.collect { event ->
+                val payload = event.payload
+                val sameChat = payload.chatId == _chatId.value
+                val sameThread = (payload.threadRootId ?: "") == (_threadId.value ?: "")
+                if (sameChat && sameThread) refreshUnreadTargets()
+            }
+        }
+    }
+
+    // ---- 未读 @ / 表态跳转 ----
+
+    /** 重新拉取未读 @ 与未读表态的目标消息（群聊才有 @）。 */
+    fun refreshUnreadTargets() {
+        viewModelScope.launch { loadUnreadTargets() }
+    }
+
+    private suspend fun loadUnreadTargets() {
+        val chatId = _chatId.value ?: return
+        val threadId = _threadId.value
+        if (!_uiState.value.isDm) {
+            runCatching { api.unreadMentions(chatId, threadId) }
+                .onSuccess { resp ->
+                    _mentionJumpIds.value = resp.messageIds
+                        .distinct()
+                        .sortedByDescending { it.toLongOrNull() ?: 0L }
+                }
+        } else {
+            _mentionJumpIds.value = emptyList()
+        }
+        runCatching { api.unreadReactions(chatId, threadId, after = reactionReadThrough) }
+            .onSuccess { resp ->
+                resp.readThrough?.let { reactionReadThrough = it }
+                _reactionJumpIds.value = (resp.messageIds + _reactionJumpIds.value)
+                    .distinct()
+                    .sortedByDescending { it.toLongOrNull() ?: 0L }
+            }
+    }
+
+    /** 跳到下一条未读 @；跳完即从候选里移除（与 Web 端一致）。 */
+    fun jumpToNextMention() {
+        val target = _mentionJumpIds.value.lastOrNull() ?: return
+        _mentionJumpIds.value = _mentionJumpIds.value - target
+        jumpToMessage(target)
+    }
+
+    /** 跳到下一条有未读表态的消息。 */
+    fun jumpToNextReaction() {
+        val target = _reactionJumpIds.value.lastOrNull() ?: return
+        _reactionJumpIds.value = _reactionJumpIds.value - target
+        jumpToMessage(target)
     }
 
     /** 重新拉取置顶消息列表。 */
@@ -1626,6 +1693,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         AppGraph.conversationWatches.unwatchStateScopes(watchStatesOwner)
         AppGraph.presence.unwatch(presenceOwner)
+        // 离开会话时推进表态游标（PWA 同样在离开时 ack），失败保留游标下次重试。
+        val chatId = _chatId.value
+        if (chatId != null) {
+            val threadId = _threadId.value
+            AppGraph.scope.launch {
+                runCatching { api.acknowledgeReactions(chatId, readThrough = null, threadId = threadId) }
+            }
+        }
         _chatId.value?.let { AppGraph.messageSync.clearPriorityChat(it) }
         super.onCleared()
     }

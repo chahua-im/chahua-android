@@ -574,4 +574,6 @@
     <string name="time_format_year_month_day">yyyy年M月d日</string>
     <string name="conversation_unread_below">以下為未讀訊息</string>
     <string name="conversation_load_newer">載入更新的訊息</string>
+    <string name="chat_jump_mentions">跳到下一則 @ 提及</string>
+    <string name="chat_jump_reactions">跳到下一則有表態的訊息</string>
 </resources>
