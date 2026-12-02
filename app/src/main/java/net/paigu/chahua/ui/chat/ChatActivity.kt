@@ -415,6 +415,8 @@ internal fun ChatScreen(
         it.targetChatId == chatId && it.targetThreadId == threadId
     }
     var showRecallConfirm by remember { mutableStateOf(false) }
+    /** 从引用预览跳走前的落点：下箭头优先回到这里（PWA 的三级优先）。 */
+    var returnTarget by remember { mutableStateOf<String?>(null) }
 
     // 会话页可见时收到的新消息直接算已读（不可见时保留未读红点）。
     LifecycleResumeEffect(Unit) {
@@ -482,6 +484,14 @@ internal fun ChatScreen(
     var composerFocusSignal by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+
+    /** 滚动到指定消息（按当前时间线换算 LazyColumn 的反向下标）。 */
+    fun scrollToMessage(messageId: String) {
+        val index = messages.indexOfFirst { it is ChatItem.Server && it.message.id == messageId }
+        if (index >= 0) {
+            scope.launch { listState.animateScrollToItem(messages.lastIndex - index) }
+        }
+    }
     var restoreScrollKey by remember { mutableStateOf<String?>(null) }
     var voicePhase by remember { mutableStateOf<VoicePhase?>(null) }
     var voiceFile by remember { mutableStateOf<File?>(null) }
@@ -1455,6 +1465,11 @@ internal fun ChatScreen(
                                 onReply = { startReply(item.message) },
                                 onRepeat = { viewModel.repeatMessage(item.message) },
                                 onOpenReply = {
+                                    // 记录跳走前的落点：下箭头优先回到引用来源。
+                                    val anchor = listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? String
+                                    returnTarget = anchor
+                                        ?.takeIf { it.startsWith("s:") }
+                                        ?.removePrefix("s:")
                                     item.message.replyToMessage?.id?.let(viewModel::jumpToMessage)
                                 },
                                 onOpenThread = { onOpenThread(item.message.id) },
@@ -1634,7 +1649,24 @@ internal fun ChatScreen(
                 if (!nearBottom) {
                     FloatingActionButton(
                         onClick = {
-                            scope.launch { listState.scrollToItem(0) }
+                            // 三级优先：引用来源 → 未读起点 → 最新。
+                            val target = returnTarget
+                            val dividerId = uiState.unreadDividerBeforeId
+                            val dividerIndex = messages.indexOfFirst {
+                                it is ChatItem.Server && it.message.id == dividerId
+                            }
+                            val dividerLazyIndex = if (dividerIndex >= 0) messages.lastIndex - dividerIndex else -1
+                            when {
+                                target != null -> {
+                                    returnTarget = null
+                                    scrollToMessage(target)
+                                }
+
+                                dividerLazyIndex > listState.firstVisibleItemIndex ->
+                                    scope.launch { listState.animateScrollToItem(dividerLazyIndex) }
+
+                                else -> scope.launch { listState.scrollToItem(0) }
+                            }
                         },
                         modifier = Modifier.size(40.dp),
                         containerColor = MaterialTheme.colorScheme.surface,
