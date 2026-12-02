@@ -39,13 +39,12 @@ import net.paigu.chahua.core.AppGraph
 import net.paigu.chahua.data.AppLocale
 import net.paigu.chahua.ui.auth.AuthActivity
 import net.paigu.chahua.ui.chat.ChatActivity
+import net.paigu.chahua.ui.chat.MessageLinks
 import net.paigu.chahua.ui.main.MainActivity
 import net.paigu.chahua.ui.theme.ChahuaTheme
 import net.paigu.chahua.ui.theme.GreenDark
 import net.paigu.chahua.ui.theme.GreenLight
 import net.paigu.chahua.ui.theme.Typography
-import java.nio.ByteBuffer
-import java.util.Base64
 import kotlinx.coroutines.launch
 
 /**
@@ -122,18 +121,13 @@ class SplashActivity : ComponentActivity() {
         }
     }
 
-    /** 解析 /m/{base64url(chatId|messageId)} 格式的消息链接。 */
+    /**
+     * 解析消息深链：`/m/{base64}` 永久链接，或 `/chats/{id}?message=`、`#msg=` 定位链接。
+     */
     private fun parsePermalink(intent: Intent?): Pair<String, String>? {
         if (intent?.action != Intent.ACTION_VIEW) return null
-        val path = intent.data?.path ?: return null
-        if (!path.startsWith("/m/")) return null
-        val encoded = path.removePrefix("/m/")
-        return runCatching {
-            val bytes = Base64.getUrlDecoder().decode(encoded)
-            if (bytes.size != 16) return@runCatching null
-            val buffer = ByteBuffer.wrap(bytes)
-            buffer.long.toString() to buffer.long.toString()
-        }.getOrNull()
+        val target = MessageLinks.parse(intent.data?.toString()) ?: return null
+        return target.chatId to target.messageId
     }
 }
 

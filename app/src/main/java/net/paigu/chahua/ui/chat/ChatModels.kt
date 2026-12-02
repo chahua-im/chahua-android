@@ -81,6 +81,8 @@ data class ChatUiState(
     /** 当前窗口之外还有更新的消息（`newerCursor` 非空）。 */
     val hasNewer: Boolean = false,
     val loadingNewer: Boolean = false,
+    /** 刚跳到 / 深链打开的消息：短暂高亮提示位置。 */
+    val highlightMessageId: String? = null,
 )
 
 data class StickerPanelUiState(

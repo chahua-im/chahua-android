@@ -1020,6 +1020,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val chatId = _chatId.value ?: return
         val threadId = _threadId.value
         val current = store.messages.value[store.timelineKey(chatId, threadId)].orEmpty()
+        _uiState.value = _uiState.value.copy(highlightMessageId = messageId)
         if (current.any { it.id == messageId }) {
             _uiState.value = _uiState.value.copy(scrollToMessageId = messageId)
             return
@@ -1036,8 +1037,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 .onFailure {
                     _uiState.value = _uiState.value.copy(
                         error = getString(R.string.chat_action_failed, it.message),
+                        highlightMessageId = null,
                     )
                 }
+        }
+    }
+
+    /** 高亮动画播完后清掉标记。 */
+    fun clearHighlight() {
+        if (_uiState.value.highlightMessageId != null) {
+            _uiState.value = _uiState.value.copy(highlightMessageId = null)
         }
     }
 

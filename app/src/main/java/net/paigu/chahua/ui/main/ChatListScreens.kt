@@ -93,6 +93,7 @@ import net.paigu.chahua.data.realtime.ConversationViews
 import net.paigu.chahua.ui.chat.ChatActivity
 import net.paigu.chahua.ui.chat.ChatScreen
 import net.paigu.chahua.ui.chat.ChatViewModel
+import net.paigu.chahua.ui.common.ChatListSkeleton
 import net.paigu.chahua.ui.common.EmptyState
 import net.paigu.chahua.ui.common.UserAvatar
 import net.paigu.chahua.ui.common.UserProfileDialog
@@ -398,12 +399,9 @@ fun ChatListScreen(
                                     },
                                 )
                             } else if (loading && pageEmpty) {
-                                Box(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    CircularProgressIndicator()
-                                }
+                                // 首屏没有任何内容时用骨架屏代替转圈：列表结构一眼可见，
+                                // 切分类 / 下拉刷新仍走顶部的刷新指示器。
+                                ChatListSkeleton()
                             } else if (!errorText.isNullOrBlank() && pageEmpty) {
                                 PullRefreshableCenteredContent {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {

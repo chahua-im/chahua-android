@@ -6,6 +6,7 @@ import android.content.Context
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -56,6 +57,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -159,6 +161,8 @@ internal fun MessageBubble(
     onForward: () -> Unit = {},
     onOpenForwardedRecords: () -> Unit = {},
     onOpenInvite: (String) -> Unit = {},
+    /** 深链 / 跳转定位到的消息：短暂高亮一下，帮助用户找到位置。 */
+    highlighted: Boolean = false,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var anchorBounds by remember { mutableStateOf(IntRect.Zero) }
@@ -178,6 +182,13 @@ internal fun MessageBubble(
     var replyTriggered by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val slideOffset = remember { Animatable(0f) }
+    val highlightAlpha = remember { Animatable(0f) }
+    LaunchedEffect(highlighted) {
+        if (highlighted) {
+            highlightAlpha.snapTo(1f)
+            highlightAlpha.animateTo(0f, tween(durationMillis = 1400))
+        }
+    }
     val canCopyLink = !isDm && message.messageType != "invite"
 
     Row(
@@ -285,6 +296,10 @@ internal fun MessageBubble(
                             } else {
                                 MaterialTheme.colorScheme.surfaceVariant
                             },
+                        )
+                        // 跳转高亮：压在气泡底色之上、内容之下，1.4s 内淡出。
+                        .background(
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f * highlightAlpha.value),
                         )
                         .combinedClickable(
                             onClick = { if (selectionMode) onToggleSelect() },

@@ -191,6 +191,7 @@ import net.paigu.chahua.ui.common.formatTime
 import net.paigu.chahua.ui.common.groupPresenceText
 import net.paigu.chahua.ui.common.localDateOf
 import net.paigu.chahua.ui.common.messagePreviewText
+import net.paigu.chahua.ui.common.MessageListSkeleton
 import net.paigu.chahua.ui.common.presenceText
 import net.paigu.chahua.ui.common.messagePreviewText
 import net.paigu.chahua.ui.common.renderMentionsAsText
@@ -767,6 +768,13 @@ internal fun ChatScreen(
             viewModel.clearScrollTarget()
         }
     }
+    // 高亮动画与气泡内的 1.4s 淡出对齐，播完清掉标记避免重复触发。
+    LaunchedEffect(uiState.highlightMessageId) {
+        if (uiState.highlightMessageId != null) {
+            delay(1_600)
+            viewModel.clearHighlight()
+        }
+    }
     LaunchedEffect(messages) {
         val key = restoreScrollKey ?: return@LaunchedEffect
         val index = messages.indexOfFirst { chatItemKey(it) == key }
@@ -1281,7 +1289,7 @@ internal fun ChatScreen(
                 },
         ) {
             if (uiState.loading && messages.isEmpty()) {
-                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                MessageListSkeleton()
             } else if (messages.isEmpty()) {
                 Text(
                     text = stringResource(R.string.chat_empty),
@@ -1385,6 +1393,7 @@ internal fun ChatScreen(
                                 isDm = uiState.isDm,
                                 selectionMode = uiState.selectionMode,
                                 selected = item.message.id in uiState.selectedIds,
+                                highlighted = uiState.highlightMessageId == item.message.id,
                                 onToggleSelect = { viewModel.toggleSelection(item.message.id) },
                                 onExtendSelection = { viewModel.extendSelectionTo(item.message.id) },
                                 onEnterSelection = { viewModel.enterSelection(item.message.id) },
