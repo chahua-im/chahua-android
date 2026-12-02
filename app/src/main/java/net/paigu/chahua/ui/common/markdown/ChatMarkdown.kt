@@ -10,6 +10,9 @@ internal enum class MdStyle {
     CODE_BLOCK,
     LINK,
     QUOTE,
+
+    /** 剧透 `||文字||`：默认遮住，点击揭示。 */
+    SPOILER,
 }
 
 /** `[start, end)` 区间上的样式。 */
@@ -18,11 +21,24 @@ internal data class MdSpan(val start: Int, val end: Int, val style: MdStyle)
 /** `[start, end)` 区间上可点击的链接。 */
 internal data class MdLink(val start: Int, val end: Int, val url: String)
 
-/** 解析结果：纯文本 + 样式区间 + 链接区间，偏移与 [text] 一一对应。 */
+/**
+ * 一个围栏代码块在渲染文本里的区间与语言标签。
+ *
+ * 渲染层据此把整块代码从正文里切出来，单独画成带标题栏（语言 + 复制）的卡片。
+ */
+internal data class MdCodeBlock(
+    val start: Int,
+    val end: Int,
+    /** 围栏 info 串里的第一个词（如 ```kotlin），没有则为 null。 */
+    val language: String?,
+)
+
+/** 解析结果：纯文本 + 样式区间 + 链接区间 + 代码块区间，偏移与 [text] 一一对应。 */
 internal data class MdDocument(
     val text: String,
     val spans: List<MdSpan>,
     val links: List<MdLink>,
+    val codeBlocks: List<MdCodeBlock> = emptyList(),
 )
 
 /**
@@ -66,7 +82,7 @@ internal object ChatMarkdown {
         val body = normalizeMarkdown(carved.body)
         val emitter = Emitter { raw -> resolveMentions(raw, carved.slots, mentionName) }
         renderBlocks(parseBlocks(body.split('\n')), emitter)
-        return MdDocument(emitter.text, emitter.spans, emitter.links)
+        return MdDocument(emitter.text, emitter.spans, emitter.links, emitter.codeBlocks)
     }
 
     /* ===================== 提及占位符（@[uid:N]） ===================== */
@@ -376,13 +392,13 @@ internal object ChatMarkdown {
 
     private sealed interface Block {
         class Paragraph(val lines: List<String>) : Block
-        class CodeBlock(val lines: List<String>) : Block
+        class CodeBlock(val lines: List<String>, val language: String?) : Block
         class Quote(val blocks: List<Block>) : Block
         class BulletList(val items: List<List<Block>>) : Block
         class OrderedList(val start: Int, val items: List<List<Block>>) : Block
     }
 
-    private class Fence(val char: Char, val length: Int)
+    private class Fence(val char: Char, val length: Int, val info: String?)
 
     private fun fenceStart(line: String): Fence? {
         if (line.isEmpty()) return null
@@ -391,7 +407,16 @@ internal object ChatMarkdown {
         var k = 0
         while (k < line.length && line[k] == ch) k++
         if (k < 3) return null
-        return Fence(ch, k)
+        val info = line.substring(k).trim().takeIf { it.isNotEmpty() }
+        return Fence(ch, k, info)
+    }
+
+    /** 围栏 info 串里的语言标签：取第一个词，过长或含控制字符时丢弃。 */
+    private fun fenceLanguage(info: String?): String? {
+        val first = info?.split(Regex("\\s+"))?.firstOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+        if (first.length > 32) return null
+        if (first.any { it.isISOControl() }) return null
+        return first
     }
 
     private fun fenceEnd(line: String, fence: Fence): Boolean {
@@ -456,7 +481,7 @@ internal object ChatMarkdown {
                     i++
                 }
                 if (i < lines.size) i++
-                blocks += Block.CodeBlock(code)
+                blocks += Block.CodeBlock(code, fenceLanguage(fence.info))
                 continue
             }
 
@@ -569,12 +594,14 @@ internal object ChatMarkdown {
         private val builder = StringBuilder()
         private val spanList = mutableListOf<MdSpan>()
         private val linkList = mutableListOf<MdLink>()
+        private val codeBlockList = mutableListOf<MdCodeBlock>()
         private val prefixes = mutableListOf<Prefix>()
         private var atLineStart = true
 
         val text: String get() = builder.toString()
         val spans: List<MdSpan> get() = spanList
         val links: List<MdLink> get() = linkList
+        val codeBlocks: List<MdCodeBlock> get() = codeBlockList
         val length: Int get() = builder.length
 
         fun pushPrefix(prefix: Prefix) {
@@ -615,6 +642,10 @@ internal object ChatMarkdown {
         fun link(start: Int, end: Int, url: String) {
             if (end > start) linkList += MdLink(start, end, url)
         }
+
+        fun codeBlock(start: Int, end: Int, language: String?) {
+            if (end > start) codeBlockList += MdCodeBlock(start, end, language)
+        }
     }
 
     private fun renderBlocks(blocks: List<Block>, emitter: Emitter) {
@@ -628,11 +659,13 @@ internal object ChatMarkdown {
                     }
                 }
                 is Block.CodeBlock -> {
+                    val blockStart = emitter.length
                     for ((lineIndex, line) in block.lines.withIndex()) {
                         if (lineIndex > 0) emitter.newLine()
                         val start = emitter.append(line)
                         emitter.span(start, emitter.length, MdStyle.CODE_BLOCK)
                     }
+                    emitter.codeBlock(blockStart, emitter.length, block.language)
                 }
                 is Block.Quote -> {
                     // 引用总是独占新行，避免和列表符号挤在一行时丢失引用条。
@@ -782,6 +815,27 @@ internal object ChatMarkdown {
                         i = run
                     }
                 }
+                ch == '|' -> {
+                    // 剧透 `||文字||`：两个竖线成对，单竖线保持字面量。
+                    var run = i
+                    while (run < source.length && source[run] == '|') run++
+                    val count = run - i
+                    if (count < 2) {
+                        text.append(source, i, run)
+                        i = run
+                    } else {
+                        val scan = scanPipeDelimiters(source, i, count)
+                        flush()
+                        out += IDelim(
+                            marker = '|',
+                            count = count,
+                            pairUnit = 2,
+                            canOpen = scan.canOpen,
+                            canClose = scan.canClose,
+                        )
+                        i = run
+                    }
+                }
                 ch == 'h' || ch == 'H' || ch == 'w' || ch == 'W' -> {
                     val url = matchBareUrl(source, i)
                     if (url == null) {
@@ -924,6 +978,13 @@ internal object ChatMarkdown {
 
     private class DelimScan(val canOpen: Boolean, val canClose: Boolean)
 
+    /** 剧透只按「与标记相邻的字符是否为空白」判定开闭（与 Web 端 spoiler 规则一致）。 */
+    private fun scanPipeDelimiters(source: String, start: Int, length: Int): DelimScan {
+        val before = if (start > 0) source[start - 1] else '\n'
+        val after = if (start + length < source.length) source[start + length] else '\n'
+        return DelimScan(canOpen = !isWhiteSpaceChar(after), canClose = !isWhiteSpaceChar(before))
+    }
+
     private fun scanDelimiters(
         source: String,
         start: Int,
@@ -1051,6 +1112,7 @@ internal object ChatMarkdown {
                     val style = when (token.marker) {
                         '~' -> MdStyle.STRIKE
                         '_' -> MdStyle.UNDERLINE
+                        '|' -> MdStyle.SPOILER
                         else -> if (use == 2) MdStyle.BOLD else MdStyle.ITALIC
                     }
                     pairings += Pairing(openerIndex, index, use, style)

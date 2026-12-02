@@ -32,6 +32,15 @@ class InviteRedeemViewModel(application: Application) : AndroidViewModel(applica
         _uiState.value = _uiState.value.copy(code = code)
     }
 
+    /** 从邀请消息卡片进入时直接预填邀请码并查询（不自动兑换，避免误入群）。 */
+    fun prefill(code: String) {
+        val cleaned = code.trim()
+        if (cleaned.isEmpty()) return
+        if (_uiState.value.code.trim() == cleaned && _uiState.value.preview != null) return
+        _uiState.value = _uiState.value.copy(code = cleaned)
+        lookup()
+    }
+
     fun lookup() {
         val code = _uiState.value.code.trim()
         if (code.isEmpty()) {

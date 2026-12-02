@@ -1,6 +1,7 @@
 package net.paigu.chahua.ui.chat
 
 import net.paigu.chahua.data.models.MessageDto
+import net.paigu.chahua.data.models.LinkPreviewDto
 import net.paigu.chahua.data.models.MemberSummaryDto
 import net.paigu.chahua.data.models.PinDto
 import net.paigu.chahua.data.models.StickerDetailResponse
@@ -42,6 +43,12 @@ sealed interface ChatItem {
     }
 }
 
+/**
+ * 一次尚未提交的转发（数据层的 [net.paigu.chahua.data.models.PendingForward] 在这里重新导出，
+ * 方便 UI 直接引用）。
+ */
+typealias PendingForward = net.paigu.chahua.data.models.PendingForward
+
 data class ChatUiState(
     val loading: Boolean = false,
     val loadingOlder: Boolean = false,
@@ -55,6 +62,20 @@ data class ChatUiState(
     val isDm: Boolean = false,
     val peer: MemberSummaryDto? = null,
     val pins: List<PinDto> = emptyList(),
+    /** 多选模式。 */
+    val selectionMode: Boolean = false,
+    /** 多选模式下已选中的消息 ID。 */
+    val selectedIds: Set<String> = emptySet(),
+    /** 转发目标选择器是否打开。 */
+    val forwardPickerOpen: Boolean = false,
+    /** 转发需要用户确认的占位替换原因；非 null 时弹确认框。 */
+    val forwardPlaceholderConfirm: String? = null,
+    /** 草稿中已取到的链接预览，key 为 URL。 */
+    val linkPreviews: Map<String, LinkPreviewDto> = emptyMap(),
+    /** 用户主动关闭预览的链接。 */
+    val disabledLinkPreviews: Set<String> = emptySet(),
+    /** 一次性提示（成功类），展示后清空。 */
+    val notice: String? = null,
 )
 
 data class StickerPanelUiState(

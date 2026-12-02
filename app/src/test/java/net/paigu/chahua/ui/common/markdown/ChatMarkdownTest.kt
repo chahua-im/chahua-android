@@ -270,4 +270,75 @@ class ChatMarkdownTest {
         assertEquals(1, doc.links.size)
         assertFalse(doc.text.contains("**"))
     }
+
+    /* ---------------- 剧透 ---------------- */
+
+    @Test
+    fun `double pipes mark a spoiler`() {
+        val doc = parse("||secret|| and **bold**")
+        assertEquals("secret and bold", doc.text)
+        assertEquals(listOf("secret"), covered(doc, MdStyle.SPOILER))
+        assertEquals(listOf("bold"), covered(doc, MdStyle.BOLD))
+    }
+
+    @Test
+    fun `spoiler pairs can touch text and contain markup`() {
+        assertEquals(listOf("1234"), covered(parse("你好||**1234**||"), MdStyle.SPOILER))
+        assertEquals(listOf("1234"), covered(parse("你好||**1234**||"), MdStyle.BOLD))
+        assertEquals(listOf("1234"), covered(parse("||**1234**||你好"), MdStyle.SPOILER))
+    }
+
+    @Test
+    fun `single pipe stays literal`() {
+        val doc = parse("a | b")
+        assertEquals("a | b", doc.text)
+        assertTrue(covered(doc, MdStyle.SPOILER).isEmpty())
+    }
+
+    @Test
+    fun `unbalanced pipes stay literal`() {
+        val doc = parse("||open only")
+        assertEquals("||open only", doc.text)
+        assertTrue(covered(doc, MdStyle.SPOILER).isEmpty())
+    }
+
+    @Test
+    fun `spoilers inside code stay literal`() {
+        val doc = parse("`||a||`")
+        assertEquals("||a||", doc.text)
+        assertTrue(covered(doc, MdStyle.SPOILER).isEmpty())
+    }
+
+    /* ---------------- 代码块卡片 ---------------- */
+
+    @Test
+    fun `fenced block records its language and range`() {
+        val doc = parse("before\n```kotlin\nval a = 1\nval b = 2\n```\nafter")
+        assertEquals(1, doc.codeBlocks.size)
+        val block = doc.codeBlocks.single()
+        assertEquals("kotlin", block.language)
+        assertEquals("val a = 1\nval b = 2", doc.text.substring(block.start, block.end))
+    }
+
+    @Test
+    fun `fence without info string has no language`() {
+        val doc = parse("```\nplain\n```")
+        assertEquals(null, doc.codeBlocks.single().language)
+        assertEquals("plain", doc.text.substring(doc.codeBlocks.single().start, doc.codeBlocks.single().end))
+    }
+
+    @Test
+    fun `fence language is the first info word`() {
+        val doc = parse("```js title=demo\nx\n```")
+        assertEquals("js", doc.codeBlocks.single().language)
+    }
+
+    @Test
+    fun `text around a code block keeps its own styles`() {
+        val doc = parse("**hi**\n```\ncode\n```\n**bye**")
+        assertEquals(listOf("hi", "bye"), covered(doc, MdStyle.BOLD))
+        assertEquals(1, doc.codeBlocks.size)
+        val block = doc.codeBlocks.single()
+        assertFalse(doc.text.substring(block.start, block.end).contains("**"))
+    }
 }

@@ -17,6 +17,7 @@ import net.paigu.chahua.data.models.GroupSpeakingModePayload
 import net.paigu.chahua.data.models.MemberSpeakingModePayload
 import net.paigu.chahua.data.models.MessageDto
 import net.paigu.chahua.data.models.NotificationSettingsPayload
+import net.paigu.chahua.data.models.PendingForward
 import net.paigu.chahua.data.models.ReactionDto
 import net.paigu.chahua.data.models.StickerPackOrderItemDto
 import net.paigu.chahua.data.models.ThreadDto
@@ -110,6 +111,27 @@ class ChatStore {
 
     /** 非 null 表示服务端已判定当前会话失效，值为原因（如 `revoked`）。 */
     val sessionInvalidated: StateFlow<String?> = _sessionInvalidated.asStateFlow()
+
+    private val _pendingForward = MutableStateFlow<PendingForward?>(null)
+
+    /**
+     * 待提交的转发（来源消息 + 目标会话/话题）。
+     *
+     * 跨页面存活：从源会话选完目标后可能跳到目标会话再写附言并发送。
+     */
+    val pendingForward: StateFlow<PendingForward?> = _pendingForward.asStateFlow()
+
+    fun setPendingForward(sources: List<MessageDto>, targetChatId: String, targetThreadId: String?) {
+        _pendingForward.value = PendingForward(
+            sources = sources.sortedBy { it.id.toLongOrNull() ?: 0L },
+            targetChatId = targetChatId,
+            targetThreadId = targetThreadId,
+        )
+    }
+
+    fun clearPendingForward() {
+        _pendingForward.value = null
+    }
 
     // ---- 其余旧协议实时事件的类型化快照（Stage 0 只落数据，UI 在后续阶段消费）----
 
@@ -547,6 +569,7 @@ class ChatStore {
         _groupPresence.value = emptyMap()
         _presenceUpdate.value = 0
         _sessionInvalidated.value = null
+        _pendingForward.value = null
         _chatSettings.value = null
         _notificationSettings.value = null
         _chatNotificationSettings.value = emptyMap()

@@ -358,4 +358,173 @@ class MessageModelsTest {
         assertEquals("hi", message.message)
         assertNotNull(message.sender)
     }
+
+    /* ---------------- 阶段 1：转发 / 链接预览输入 ---------------- */
+
+    @Test
+    fun encodesSendMetadataWithLinkPreviewIntent() {
+        val body = CreateMessageBody(
+            message = "看这个 https://example.com/a",
+            clientGeneratedId = "cg-1",
+            metadata = MessageMetadataInputDto(
+                linkPreviews = listOf(
+                    LinkPreviewInputDto("https://example.com/a", LinkPreviewInputStatus.ENABLED),
+                    LinkPreviewInputDto("https://example.com/b", LinkPreviewInputStatus.DISABLED),
+                ),
+            ),
+        )
+        val encoded = json.encodeToString(CreateMessageBody.serializer(), body)
+        assertTrue(encoded, encoded.contains("\"status\":\"enabled\""))
+        assertTrue(encoded, encoded.contains("\"status\":\"disabled\""))
+        assertTrue(encoded, encoded.contains("\"linkPreviews\""))
+
+        // 没有链接预览时不序列化 metadata 字段（后端按「未提供」处理）。
+        val plain = json.encodeToString(
+            CreateMessageBody.serializer(),
+            CreateMessageBody(message = "hi", clientGeneratedId = "cg-2"),
+        )
+        assertFalse(plain, plain.contains("metadata"))
+    }
+
+    @Test
+    fun forwardBodiesSerializeCamelCaseAndOmitNullThread() {
+        val single = json.encodeToString(
+            ForwardMessageBody.serializer(),
+            ForwardMessageBody(sourceChatId = "10", clientGeneratedId = "cg-1"),
+        )
+        assertTrue(single, single.contains("\"sourceChatId\":\"10\""))
+        assertTrue(single, single.contains("\"allowPlaceholders\":false"))
+        assertFalse(single, single.contains("threadId"))
+
+        val merged = json.encodeToString(
+            ForwardMessagesBody.serializer(),
+            ForwardMessagesBody(
+                sourceChatId = "10",
+                messageIds = listOf("1", "2"),
+                clientGeneratedId = "cg-2",
+                threadId = "7",
+                allowPlaceholders = true,
+            ),
+        )
+        assertTrue(merged, merged.contains("\"messageIds\":[\"1\",\"2\"]"))
+        assertTrue(merged, merged.contains("\"threadId\":\"7\""))
+        assertTrue(merged, merged.contains("\"allowPlaceholders\":true"))
+    }
+
+    @Test
+    fun bulkDeleteBodySerializesMessageIdsAsStrings() {
+        val encoded = json.encodeToString(
+            BulkDeleteMessagesBody.serializer(),
+            BulkDeleteMessagesBody(messageIds = listOf("11", "9223372036854775807")),
+        )
+        assertEquals("""{"messageIds":["11","9223372036854775807"]}""", encoded)
+    }
+
+    @Test
+    fun decodesForwardedMessagesResponseWithNestedBundles() {
+        val response = json.decodeFromString(
+            ForwardedMessagesResponseDto.serializer(),
+            """
+            {
+              "total": 2,
+              "messages": [
+                {
+                  "originalMessageId": "11",
+                  "originalChatId": "42",
+                  "message": "hello",
+                  "messageType": "text",
+                  "sender": {"uid": 7, "name": "alice"},
+                  "originalCreatedAt": "2026-01-01T00:00:00Z",
+                  "reply": {"kind": "redacted"},
+                  "attachments": [],
+                  "mentions": []
+                },
+                {
+                  "originalMessageId": "12",
+                  "originalChatId": "42",
+                  "messageType": "forwarded",
+                  "sender": {"uid": 8, "name": "bob"},
+                  "originalCreatedAt": "2026-01-01T00:01:00Z",
+                  "attachments": [],
+                  "forwardedBundleId": "900",
+                  "forwardedPreview": {
+                    "total": 3,
+                    "containsForwardedMessages": false,
+                    "messages": [{
+                      "originalMessageId": "5",
+                      "originalChatId": "43",
+                      "messageType": "text",
+                      "sender": {"uid": 9, "name": "carol"},
+                      "originalCreatedAt": "2025-12-31T23:59:00Z",
+                      "attachments": []
+                    }]
+                  }
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals(2, response.total)
+        val first = response.messages[0]
+        assertEquals("redacted", first.reply?.kind)
+        assertNull(first.reply?.preview)
+        val second = response.messages[1]
+        assertEquals("900", second.forwardedBundleId)
+        assertEquals(3, second.forwardedPreview?.total)
+        assertEquals("carol", second.forwardedPreview?.messages?.first()?.sender?.name)
+    }
+
+    @Test
+    fun localPreviewSummarisesAtMostThreeMessages() {
+        fun message(id: String, type: String = "text") = MessageDto(
+            id = id,
+            message = "m$id",
+            messageType = type,
+            sender = UserDto(uid = 1, name = "alice"),
+            chatId = "42",
+            createdAt = "2026-01-01T00:00:0${id}Z",
+        )
+        val preview = listOf(
+            message("1"),
+            message("2"),
+            message("3"),
+            message("4", "forwarded"),
+        ).toForwardedPreview()
+        assertEquals(4, preview.total)
+        assertEquals(3, preview.messages.size)
+        assertTrue(preview.containsForwardedMessages)
+        assertEquals("1", preview.messages.first().originalMessageId)
+    }
+
+    @Test
+    fun forwardingEligibilityMatchesServerRules() {
+        fun message(type: String, deleted: Boolean = false) = MessageDto(
+            id = "1",
+            messageType = type,
+            sender = UserDto(uid = 1),
+            chatId = "42",
+            isDeleted = deleted,
+        )
+        assertTrue(message("text").canForward)
+        assertTrue(message("sticker").canSelect)
+        assertFalse(message("system").canForward)
+        assertFalse(message("system").canSelect)
+        assertFalse(message("invite").canForward)
+        assertFalse(message("text", deleted = true).canSelect)
+    }
+
+    @Test
+    fun placeholderKindIgnoresLookalikePlainText() {
+        val placeholder = MessageDto(
+            id = "1",
+            message = MessagePlaceholder.PENDING_AUDIO,
+            messageType = "placeholder",
+            sender = UserDto(uid = 1),
+            chatId = "42",
+        )
+        assertEquals(MessagePlaceholder.PENDING_AUDIO, placeholder.placeholderKind)
+
+        val text = placeholder.copy(messageType = "text")
+        assertNull(text.placeholderKind)
+    }
 }

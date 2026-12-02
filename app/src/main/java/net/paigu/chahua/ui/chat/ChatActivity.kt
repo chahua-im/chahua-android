@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -175,6 +176,7 @@ import kotlinx.coroutines.withContext
 import net.paigu.chahua.data.models.MessageDto
 import net.paigu.chahua.data.models.PinDto
 import net.paigu.chahua.data.models.UserDto
+import net.paigu.chahua.data.models.displayName
 import net.paigu.chahua.R
 import net.paigu.chahua.core.AppGraph
 import net.paigu.chahua.data.AppLocale
@@ -195,11 +197,13 @@ import net.paigu.chahua.ui.chat.components.MessageBubble
 import net.paigu.chahua.ui.chat.components.PendingBubble
 import net.paigu.chahua.ui.chat.components.ReplyBanner
 import net.paigu.chahua.ui.chat.components.StickerPanel
+import net.paigu.chahua.ui.chat.components.SystemMessageLine
 import net.paigu.chahua.ui.chat.components.VoicePhase
 import net.paigu.chahua.ui.chat.components.VoiceRecorderRef
 import net.paigu.chahua.ui.chat.components.VoiceRecordingPanel
 import net.paigu.chahua.ui.chat.components.chatItemKey
 import net.paigu.chahua.ui.group.GroupInfoActivity
+import net.paigu.chahua.ui.invite.InviteRedeemActivity
 import net.paigu.chahua.ui.main.MainActivity
 import net.paigu.chahua.ui.media.MediaViewerActivity
 import net.paigu.chahua.ui.media.MediaViewerItem
@@ -307,6 +311,8 @@ class ChatActivity : ComponentActivity() {
             ChahuaTheme {
                 ChatScreen(
                     viewModel = viewModel,
+                    chatId = chatId,
+                    threadId = threadId,
                     onBack = if (embedded) null else ({ finishToHome() }),
                     onOpenGroupInfo = { groupInfoLauncher.launch(GroupInfoActivity.createIntent(this, chatId)) },
                     threadArchived = archived,
@@ -357,6 +363,8 @@ class ChatActivity : ComponentActivity() {
 @Composable
 internal fun ChatScreen(
     viewModel: ChatViewModel,
+    chatId: String,
+    threadId: String? = null,
     onBack: (() -> Unit)?,
     onOpenGroupInfo: () -> Unit = {},
     onOpenThread: (String) -> Unit = {},
@@ -370,17 +378,26 @@ internal fun ChatScreen(
     val connectionState by viewModel.connectionState.collectAsState()
     val latencyMs by viewModel.latencyMs.collectAsState()
     val quickReactions by viewModel.quickReactionEmojis.collectAsState()
+    val pendingForward by viewModel.pendingForward.collectAsState()
+    val readReceiptId by viewModel.readReceiptId.collectAsState()
     val context = LocalContext.current
     val me = viewModel.myUser()
     val appSettings = LocalAppSettings.current
     val enterToSend = appSettings.enterToSend
     val mentionCandidates by viewModel.mentionCandidates.collectAsState()
+    val forwardForHere = pendingForward?.takeIf {
+        it.targetChatId == chatId && it.targetThreadId == threadId
+    }
+    var showRecallConfirm by remember { mutableStateOf(false) }
 
     // 会话页可见时收到的新消息直接算已读（不可见时保留未读红点）。
     LifecycleResumeEffect(Unit) {
         viewModel.setVisible(true)
         onPauseOrDispose { viewModel.setVisible(false) }
     }
+
+    // 多选模式下返回键先退出多选，而不是直接离开会话。
+    BackHandler(enabled = uiState.selectionMode) { viewModel.exitSelection() }
 
     var input by remember { mutableStateOf(TextFieldValue("")) }
     val activeMentionQuery = remember(input) { extractActiveMentionQuery(input.text) }
@@ -394,6 +411,17 @@ internal fun ChatScreen(
     LaunchedEffect(input.text) {
         delay(400)
         viewModel.saveDraft(input.text)
+    }
+    // 草稿里的链接预览：打字停顿后按需拉取（实时通道不可用时静默跳过）。
+    LaunchedEffect(input.text) {
+        delay(500)
+        viewModel.loadDraftLinkPreviews(input.text)
+    }
+    LaunchedEffect(uiState.notice) {
+        uiState.notice?.let {
+            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            viewModel.consumeNotice()
+        }
     }
 
     LaunchedEffect(activeMentionQuery) {
@@ -572,10 +600,26 @@ internal fun ChatScreen(
     }
 
 
+    /** 私聊里自己发出的这条消息是否已被对方读到（群聊恒为 false）。 */
+    fun readByPeer(message: MessageDto): Boolean {
+        if (!uiState.isDm || message.sender.uid != viewModel.myUid()) return false
+        val receipt = readReceiptId?.toLongOrNull() ?: return false
+        val id = message.id.toLongOrNull() ?: return false
+        return id <= receipt
+    }
+
     fun sendCurrentMessage() {
         val text = input.text.trim()
         val attachments = drafts
         val editing = editingMessage
+        // 待转发状态：输入框里的内容作为「附言」，随转发一起提交。
+        if (viewModel.pendingForwardForCurrent() != null) {
+            viewModel.sendPendingForward(text)
+            // 只清空附言，保留已选附件：转发与附件是两件事，不能悄悄丢掉附件。
+            input = TextFieldValue("")
+            showEmojiPanel = false
+            return
+        }
         if (text.isEmpty() && attachments.isEmpty() && editing == null) return
         if (editing != null) {
             if (text.isNotBlank()) {
@@ -795,6 +839,14 @@ internal fun ChatScreen(
             WindowInsets(0, 0, 0, 0)
         },
         topBar = {
+            if (uiState.selectionMode) {
+                SelectionTopBar(
+                    count = uiState.selectedIds.size,
+                    onExit = { viewModel.exitSelection() },
+                    onForward = { viewModel.forwardSelection() },
+                    onRecall = { showRecallConfirm = true },
+                )
+            } else {
             TopAppBar(
                 title = {
                     Column(
@@ -926,6 +978,7 @@ internal fun ChatScreen(
                     containerColor = MaterialTheme.colorScheme.surface,
                 ),
             )
+            }
         },
         bottomBar = {
             Column(
@@ -940,6 +993,20 @@ internal fun ChatScreen(
                             input = replaceMentionToken(input, user.uid)
                             focusComposer()
                         },
+                    )
+                }
+                forwardForHere?.let { pending ->
+                    PendingForwardBanner(
+                        pending = pending,
+                        onChangeTarget = { viewModel.openForwardPicker() },
+                        onCancel = { viewModel.cancelPendingForward() },
+                    )
+                }
+                if (input.text.isNotBlank() && uiState.linkPreviews.isNotEmpty()) {
+                    ComposerLinkPreviews(
+                        previews = uiState.linkPreviews,
+                        disabled = uiState.disabledLinkPreviews,
+                        onToggle = viewModel::toggleLinkPreview,
                     )
                 }
                 editingMessage?.let { editing ->
@@ -1047,7 +1114,17 @@ internal fun ChatScreen(
                                         false
                                     }
                                 },
-                            placeholder = { Text(stringResource(R.string.chat_input_placeholder)) },
+                            placeholder = {
+                                Text(
+                                    stringResource(
+                                        if (forwardForHere != null) {
+                                            R.string.chat_forward_comment_hint
+                                        } else {
+                                            R.string.chat_input_placeholder
+                                        },
+                                    ),
+                                )
+                            },
                             maxLines = 5,
                             keyboardOptions = KeyboardOptions(
                                 imeAction = if (enterToSend) ImeAction.Send else ImeAction.Default,
@@ -1092,8 +1169,8 @@ internal fun ChatScreen(
                         }
                         IconButton(
                             onClick = { sendCurrentMessage() },
-                            enabled = (input.text.isNotBlank() || drafts.isNotEmpty()) &&
-                                !compressingVideo,
+                            enabled = (input.text.isNotBlank() || drafts.isNotEmpty() ||
+                                forwardForHere != null) && !compressingVideo,
                             modifier = Modifier.size(56.dp),
                         ) {
                             Icon(
@@ -1218,7 +1295,15 @@ internal fun ChatScreen(
                             )
                             .animateItem()
                         when (item) {
-                            is ChatItem.Server -> MessageBubble(
+                            is ChatItem.Server -> if (item.message.messageType == "system") {
+                                // 系统消息：居中一行本地化文案，点击跳转被指向的消息 / 用户。
+                                SystemMessageLine(
+                                    message = item.message,
+                                    onOpenMessage = { id -> viewModel.jumpToMessage(id) },
+                                    onOpenUser = { user -> profileUser = user },
+                                    modifier = itemModifier,
+                                )
+                            } else MessageBubble(
                                 message = item.message,
                                 mine = item.message.sender.uid == viewModel.myUid(),
                                 myAvatarUrl = me.avatarUrl,
@@ -1230,6 +1315,30 @@ internal fun ChatScreen(
                                 showAvatar = showAvatar,
                                 showSenderName = showSenderName,
                                 threadMode = uiState.threadMode,
+                                canPin = uiState.myRole == "admin" || uiState.isDm,
+                                readByPeer = uiState.isDm && readByPeer(item.message),
+                                isDm = uiState.isDm,
+                                selectionMode = uiState.selectionMode,
+                                selected = item.message.id in uiState.selectedIds,
+                                onToggleSelect = { viewModel.toggleSelection(item.message.id) },
+                                onExtendSelection = { viewModel.extendSelectionTo(item.message.id) },
+                                onEnterSelection = { viewModel.enterSelection(item.message.id) },
+                                onForward = { viewModel.startForward(item.message) },
+                                onOpenForwardedRecords = {
+                                    context.startActivity(
+                                        ForwardedRecordsActivity.createIntent(
+                                            context = context,
+                                            chatId = item.message.chatId,
+                                            messageId = item.message.id,
+                                            bundleId = item.message.forwardedBundleId,
+                                        ),
+                                    )
+                                },
+                                onOpenInvite = { code ->
+                                    context.startActivity(
+                                        InviteRedeemActivity.createIntent(context, code),
+                                    )
+                                },
                                 onOpenMedia = onOpenMedia,
                                 onDownloadFile = { url, fileName, kind ->
                                     // 应用级作用域下载：退出聊天页/Activity 也不会中断。
@@ -1635,6 +1744,90 @@ internal fun ChatScreen(
             confirmButton = {
                 TextButton(onClick = { showPinList = false }) {
                     Text(stringResource(R.string.chat_close))
+                }
+            },
+        )
+    }
+
+    if (showRecallConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRecallConfirm = false },
+            title = { Text(stringResource(R.string.chat_selection_recall_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        if (uiState.isDm) {
+                            R.string.chat_selection_recall_confirm_dm
+                        } else {
+                            R.string.chat_selection_recall_confirm
+                        },
+                        uiState.selectedIds.size,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRecallConfirm = false
+                        viewModel.recallSelected()
+                    },
+                ) {
+                    Text(stringResource(R.string.chat_selection_recall))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRecallConfirm = false }) {
+                    Text(stringResource(R.string.chat_selection_cancel))
+                }
+            },
+        )
+    }
+
+    // 转发被服务端拒绝并要求确认占位替换（未转码语音 / 嵌套聊天记录）。
+    uiState.forwardPlaceholderConfirm?.let { reason ->
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissForwardPlaceholderConfirm() },
+            title = { Text(stringResource(R.string.chat_forward_confirm_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        when (reason) {
+                            "PENDING_AUDIO" -> R.string.chat_forward_confirm_pending_audio
+                            "NESTED_FORWARD" -> R.string.chat_forward_confirm_nested
+                            else -> R.string.chat_forward_confirm_both
+                        },
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.confirmForwardPlaceholders() }) {
+                    Text(stringResource(R.string.chat_forward_continue))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissForwardPlaceholderConfirm() }) {
+                    Text(stringResource(R.string.chat_selection_cancel))
+                }
+            },
+        )
+    }
+
+    if (uiState.forwardPickerOpen) {
+        val chats by viewModel.chats.collectAsState()
+        ForwardPickerSheet(
+            chats = chats,
+            onDismiss = { viewModel.closeForwardPicker() },
+            onPick = { chat ->
+                viewModel.chooseForwardTarget(chat.id, null)
+                val movingElsewhere = chat.id != chatId || threadId != null
+                if (movingElsewhere) {
+                    context.startActivity(
+                        ChatActivity.createIntent(
+                            context = context,
+                            chatId = chat.id,
+                            title = chat.displayName ?: chat.name ?: chat.id,
+                        ),
+                    )
                 }
             },
         )

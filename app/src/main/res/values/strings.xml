@@ -481,4 +481,78 @@
     <string name="add_friend_question">Question</string>
     <string name="add_friend_answer_hint">Your answer</string>
     <string name="add_friend_send">Send</string>
+
+    <!-- 阶段 1：消息能力（转发 / 多选 / 链接预览 / 已读回执 / 系统消息 / 剧透 / 代码块） -->
+    <string name="chat_code_block">code</string>
+    <string name="chat_code_copy">Copy code</string>
+    <string name="chat_code_copied">Code copied</string>
+
+    <string name="chat_forward">Forward</string>
+    <string name="chat_select">Select</string>
+    <string name="chat_forward_unknown_user">Unknown user</string>
+    <string name="chat_forwarded_from">Forwarded from %1$s</string>
+    <string name="chat_forwarded_records">Chat history</string>
+    <string name="chat_forwarded_count">%1$d messages</string>
+    <string name="chat_forwarded_unavailable">This chat history is no longer available.</string>
+    <string name="chat_forward_select_title">Forward to</string>
+    <string name="chat_forward_search_hint">Search chats</string>
+    <string name="chat_forward_empty">No chats yet</string>
+    <string name="chat_forward_pending_count">Forwarding %1$d messages</string>
+    <string name="chat_forward_comment_hint">Add a comment</string>
+    <string name="chat_forward_change_target">Change target</string>
+    <string name="chat_forward_cancel">Cancel forwarding</string>
+    <string name="chat_forward_confirm_title">Confirm forwarding</string>
+    <string name="chat_forward_confirm_pending_audio">Voice messages that are still transcoding will be replaced with “[Pending voice]” and cannot be played afterwards. Continue forwarding?</string>
+    <string name="chat_forward_confirm_nested">Chat history nested too deeply will be replaced with “[Chat history]” and cannot be expanded. Continue forwarding?</string>
+    <string name="chat_forward_confirm_both">Voice messages that are still transcoding and nested chat history will be replaced with “[Pending voice]” and “[Chat history]”. Continue forwarding?</string>
+    <string name="chat_forward_continue">Continue</string>
+    <string name="chat_forward_invalid">These messages can no longer be forwarded. Close the dialog and select them again.</string>
+    <string name="chat_forward_failed">Forwarding failed: %1$s</string>
+    <string name="chat_forward_done">Forwarded</string>
+
+    <string name="chat_selection_count">%1$d selected</string>
+    <string name="chat_selection_recall">Recall</string>
+    <string name="chat_selection_cancel">Cancel</string>
+    <string name="chat_selection_range">Select to here (+%1$d)</string>
+    <string name="chat_selection_limit">You can forward at most %1$d messages at once.</string>
+    <string name="chat_selection_select_limit">You can select at most %1$d messages.</string>
+    <string name="chat_selection_recall_title">Recall messages</string>
+    <string name="chat_selection_recall_confirm">Recall the %1$d selected messages? Other members will no longer be able to see them.</string>
+    <string name="chat_selection_recall_confirm_dm">Recall the %1$d selected messages? The other person will no longer be able to see them.</string>
+    <string name="chat_selection_recalled">Recalled %1$d messages</string>
+    <string name="chat_selection_recall_partial">Recalled %1$d, %2$d could not be recalled. Please retry.</string>
+    <string name="chat_selection_recall_failed">Recall failed: %1$s</string>
+
+    <string name="chat_message_deleted">Message deleted</string>
+    <string name="chat_placeholder_pending_audio">[Pending voice]</string>
+    <string name="chat_placeholder_nested_forward">[Chat history]</string>
+    <string name="chat_placeholder_unknown">[Message unavailable]</string>
+
+    <string name="chat_system_joined">joined the group</string>
+    <string name="chat_system_left">left the group</string>
+    <string name="chat_system_added">invited %1$s to the group</string>
+    <string name="chat_system_removed">removed %1$s from the group</string>
+    <string name="chat_system_pinned">pinned %1$s</string>
+    <string name="chat_system_unpinned">unpinned %1$s</string>
+    <string name="chat_system_thread_pinned">pinned %1$s in this topic</string>
+    <string name="chat_system_thread_unpinned">unpinned %1$s in this topic</string>
+    <string name="chat_system_accepted">accepted the friend request from %1$s</string>
+    <string name="chat_system_message_label">a message</string>
+    <string name="chat_system_someone">Someone</string>
+
+    <string name="chat_invite_card_title">Group invite</string>
+    <string name="chat_invite_view">View group info and join</string>
+    <string name="chat_invite_loading">Loading invite…</string>
+    <string name="chat_invite_failed">Unable to load this invite</string>
+    <string name="chat_invite_expired">Invite expired</string>
+    <string name="chat_invite_revoked">Invite revoked</string>
+    <string name="chat_invite_used">Invite already used</string>
+
+    <string name="chat_link_preview_loading">Loading preview…</string>
+    <string name="chat_link_preview_off">Link preview turned off</string>
+    <string name="chat_link_preview_share">[Share]</string>
+    <string name="chat_link_preview_count">%1$d links</string>
+    <string name="chat_read_receipt_read">Read</string>
+    <string name="chat_preview_invite">[Invite]</string>
+    <string name="chat_preview_forwarded">[Chat history]</string>
 </resources>

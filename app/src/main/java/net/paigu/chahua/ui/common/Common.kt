@@ -148,11 +148,21 @@ fun messagePreviewText(message: String?, messageType: String?): String {
         "audio" -> stringResource(R.string.chat_audio)
         "file" -> stringResource(R.string.chat_file)
         "sticker" -> stringResource(R.string.chat_sticker)
+        "invite" -> stringResource(R.string.chat_preview_invite)
+        "forwarded" -> stringResource(R.string.chat_preview_forwarded)
+        "placeholder" -> stringResource(R.string.chat_placeholder_unknown)
         else -> stringResource(R.string.chat_message)
     }
 }
 
-/** 列表预览：带发言人前缀，如 "user：message"。 */
+/**
+ * 列表预览：带发言人前缀，如 "user：message"。
+ *
+ * 与 PWA 一致的可见行为：
+ * - 系统消息按 `systemKind` 输出本地化整句（不再带「发送者：」前缀）；
+ * - 只有链接的消息若预览已就绪，显示 `[分享]标题`；
+ * - 邀请 / 聊天记录 / 占位消息显示各自的固定文案。
+ */
 @Composable
 fun messagePreviewWithSender(
     preview: MessagePreviewDto?,
@@ -160,6 +170,23 @@ fun messagePreviewWithSender(
 ): String {
     if (preview == null) return stringResource(R.string.chat_message)
     val sender = preview.sender?.name?.takeIf { it.isNotBlank() } ?: unknownSender
+    if (preview.isDeleted) return stringResource(R.string.chat_message_deleted)
+    if (preview.messageType == "system") {
+        return systemMessageText(sender, preview.systemKind, preview.message)
+    }
+    if (preview.messageType == "invite") return stringResource(R.string.chat_preview_invite)
+    if (preview.messageType == "forwarded") return stringResource(R.string.chat_preview_forwarded)
+    if (preview.messageType == "placeholder") {
+        return when (preview.message) {
+            "pendingAudio" -> stringResource(R.string.chat_placeholder_pending_audio)
+            "nestedForward" -> stringResource(R.string.chat_placeholder_nested_forward)
+            else -> stringResource(R.string.chat_placeholder_unknown)
+        }
+    }
+    val summary = linkSummary(preview)
+    if (summary?.title != null) {
+        return stringResource(R.string.message_sender_format, sender, stringResource(R.string.chat_link_preview_share) + summary.title)
+    }
     val text = messagePreviewText(preview.message, preview.messageType)
     return stringResource(R.string.message_sender_format, sender, text)
 }
