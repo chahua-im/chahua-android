@@ -64,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -778,6 +779,7 @@ internal fun SectionHeader(text: String) {
 @Composable
 private fun ChatItem(chat: ChatDto, onClick: () -> Unit) {
     val title = chat.displayName ?: stringResource(R.string.tab_group)
+    val presence by AppGraph.store.userPresence.collectAsState()
     ConversationRow(
         avatarUrl = if (chat.isDm) chat.peer?.avatarUrl else chat.avatar,
         avatarName = title,
@@ -788,6 +790,7 @@ private fun ChatItem(chat: ChatDto, onClick: () -> Unit) {
         ),
         timeText = formatListTime(chat.lastMessageAt),
         unreadCount = chat.unreadCount,
+        online = chat.isDm && chat.peer?.uid?.let { presence[it]?.online } == true,
         onClick = onClick,
     )
 }
@@ -809,6 +812,8 @@ internal fun ConversationRow(
     modifier: Modifier = Modifier,
     overlayAvatarUrl: String? = null,
     overlayAvatarName: String? = null,
+    /** 私聊对端在线时在头像右下角画一个绿点。 */
+    online: Boolean = false,
 ) {
     Row(
         modifier = modifier
@@ -839,6 +844,18 @@ internal fun ConversationRow(
                         size = 24.dp,
                     )
                 }
+            }
+            if (online) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(1.5.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF34C759)),
+                )
             }
         }
         Spacer(modifier = Modifier.width(12.dp))

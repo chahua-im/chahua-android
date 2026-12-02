@@ -555,4 +555,23 @@
     <string name="chat_read_receipt_read">Read</string>
     <string name="chat_preview_invite">[Invite]</string>
     <string name="chat_preview_forwarded">[Chat history]</string>
+
+    <!-- 阶段 2：在线状态与阅读体验 -->
+    <string name="presence_online">Online</string>
+    <string name="presence_away">Away</string>
+    <string name="presence_last_seen_just_now">Last seen just now</string>
+    <string name="presence_last_seen_minutes">Last seen %1$d min ago</string>
+    <string name="presence_last_seen_hours">Last seen %1$d h ago</string>
+    <string name="presence_last_seen_today">Last seen today at %1$s</string>
+    <string name="presence_last_seen_yesterday">Last seen yesterday at %1$s</string>
+    <string name="presence_last_seen_date">Last seen on %1$s at %2$s</string>
+    <string name="presence_last_seen_recently">Last seen recently</string>
+    <string name="presence_last_seen_within_week">Last seen within a week</string>
+    <string name="presence_last_seen_within_month">Last seen within a month</string>
+    <string name="presence_last_seen_long_ago">Last seen a long time ago</string>
+    <string name="presence_load_failed">Presence unavailable</string>
+    <string name="presence_group_summary">%1$d members, %2$d online</string>
+    <string name="time_format_clock">HH:mm</string>
+    <string name="time_format_month_day">MMM d</string>
+    <string name="time_format_year_month_day">MMM d, yyyy</string>
 </resources>

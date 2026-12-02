@@ -13,6 +13,7 @@ import net.paigu.chahua.data.models.FriendRequestHistoryEntryDto
 import net.paigu.chahua.data.models.FriendResponse
 import net.paigu.chahua.data.realtime.ConversationRef
 import net.paigu.chahua.data.realtime.ConversationViews
+import net.paigu.chahua.data.realtime.PresenceScope
 
 class ChatListViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -29,6 +30,9 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
 
     /** `conversations.watchStates` 的调用方标识；列表可见范围变化时整体替换。 */
     private val realtimeOwner = Any()
+
+    /** `presence.watch` 的调用方标识：列表里私聊对端的在线状态。 */
+    private val presenceOwner = Any()
 
     private val _archivedChats = MutableStateFlow<List<net.paigu.chahua.data.models.ChatDto>>(emptyList())
     val archivedChats: StateFlow<List<net.paigu.chahua.data.models.ChatDto>> = _archivedChats.asStateFlow()
@@ -88,7 +92,17 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
             includeAppBadge = true,
         )
         AppGraph.conversationWatches.watchStateScopes(realtimeOwner, visibleStateScopes())
+        AppGraph.presence.watch(presenceOwner, PresenceScope(userIds = dmPeerUids()))
     }
+
+    /** 列表里所有 DM 对端 uid（去重后交给 `presence.watch`，服务端会按隐私过滤）。 */
+    private fun dmPeerUids(): List<Int> =
+        (store.chats.value + _archivedChats.value)
+            .asSequence()
+            .filter { it.kind == "dm" }
+            .mapNotNull { it.peer?.uid }
+            .distinct()
+            .toList()
 
     private fun visibleStateScopes(): List<ConversationRef> {
         val scopes = ArrayList<ConversationRef>()
@@ -296,6 +310,7 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         AppGraph.conversationWatches.unwatchStateScopes(realtimeOwner)
+        AppGraph.presence.unwatch(presenceOwner)
         super.onCleared()
     }
 }

@@ -553,4 +553,23 @@
     <string name="chat_read_receipt_read">已读</string>
     <string name="chat_preview_invite">[邀请]</string>
     <string name="chat_preview_forwarded">[聊天记录]</string>
+
+    <!-- 阶段 2：在线状态与阅读体验 -->
+    <string name="presence_online">在线</string>
+    <string name="presence_away">离开</string>
+    <string name="presence_last_seen_just_now">刚刚上线</string>
+    <string name="presence_last_seen_minutes">最近上线于 %1$d 分钟前</string>
+    <string name="presence_last_seen_hours">最近上线于 %1$d 小时前</string>
+    <string name="presence_last_seen_today">最近上线于今天 %1$s</string>
+    <string name="presence_last_seen_yesterday">最近上线于昨天 %1$s</string>
+    <string name="presence_last_seen_date">最近上线于 %1$s %2$s</string>
+    <string name="presence_last_seen_recently">最近上线</string>
+    <string name="presence_last_seen_within_week">1 周内上线</string>
+    <string name="presence_last_seen_within_month">1 个月内上线</string>
+    <string name="presence_last_seen_long_ago">很久没上线</string>
+    <string name="presence_load_failed">状态加载失败</string>
+    <string name="presence_group_summary">%1$d 位成员，%2$d 人在线</string>
+    <string name="time_format_clock">HH:mm</string>
+    <string name="time_format_month_day">M月d日</string>
+    <string name="time_format_year_month_day">yyyy年M月d日</string>
 </resources>

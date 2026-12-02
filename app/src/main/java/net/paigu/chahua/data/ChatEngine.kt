@@ -35,7 +35,7 @@ import net.paigu.chahua.data.models.ReactionUpdateDto
 import net.paigu.chahua.data.models.ThreadUpdateDto
 import net.paigu.chahua.data.realtime.ConversationWatchManager
 import net.paigu.chahua.data.realtime.MessageSyncManager
-import net.paigu.chahua.data.realtime.PresenceSnapshot
+import net.paigu.chahua.data.realtime.PresenceManager
 import net.paigu.chahua.data.realtime.PresenceUpdate
 import net.paigu.chahua.data.realtime.RpcConnection
 import net.paigu.chahua.data.realtime.RpcConnectionException
@@ -65,6 +65,7 @@ class ChatEngine(
     private val store: ChatStore,
     private val messageSync: MessageSyncManager,
     private val conversationWatches: ConversationWatchManager,
+    private val presence: PresenceManager,
     private val appVersion: String = "",
     private val latencyEnabled: () -> Boolean = { false },
     /** 会话被服务端撤销时的清理回调（清登录态、停止重连等），由 AppGraph 注入。 */
@@ -459,6 +460,7 @@ class ChatEngine(
 
             messageSync.onAuthenticated(session.uid ?: -1, connection, session.syncEnabled)
             conversationWatches.onAuthenticated(connection)
+            presence.onAuthenticated(connection)
             sendAppStateNow(connection)
             onConnected?.invoke()
 
@@ -483,6 +485,7 @@ class ChatEngine(
                 if (connected) {
                     messageSync.onDisconnected()
                     conversationWatches.onDisconnected()
+                    presence.onDisconnected()
                 }
                 store.setConnectionState(WsStatus.DISCONNECTED)
                 _latencyMs.value = null
@@ -509,6 +512,7 @@ class ChatEngine(
         val type = method.removePrefix("events.")
         if (messageSync.onNotification(type, notification.params)) return
         if (conversationWatches.onNotification(type, notification.params)) return
+        if (presence.onNotification(type, notification.params)) return
         handleLegacyEvent(type, notification.params)
     }
 
@@ -548,10 +552,6 @@ class ChatEngine(
 
             WsEventType.PRESENCE_UPDATE -> decode<PresenceUpdate>(payload)?.let {
                 store.applyPresenceUpdate(it)
-            }
-
-            WsEventType.PRESENCE_SNAPSHOT -> decode<PresenceSnapshot>(payload)?.let {
-                store.applyPresenceSnapshot(it)
             }
 
             WsEventType.CHAT_MEMBERSHIP_CHANGED,

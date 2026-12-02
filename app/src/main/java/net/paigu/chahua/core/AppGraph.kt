@@ -32,6 +32,7 @@ import net.paigu.chahua.data.VideoCache
 import net.paigu.chahua.data.realtime.ConversationWatchManager
 import net.paigu.chahua.data.realtime.MessageSyncManager
 import net.paigu.chahua.data.realtime.PrefsSyncCursorStore
+import net.paigu.chahua.data.realtime.PresenceManager
 import net.paigu.chahua.service.ChatMessagingService
 import net.paigu.chahua.R
 import okhttp3.Interceptor
@@ -72,6 +73,9 @@ object AppGraph {
     lateinit var conversationWatches: ConversationWatchManager
         private set
 
+    lateinit var presence: PresenceManager
+        private set
+
     lateinit var pushRegistration: PushRegistration
         private set
 
@@ -94,12 +98,14 @@ object AppGraph {
         syncManager = SyncManager(api, store, scope)
         messageSync = MessageSyncManager(PrefsSyncCursorStore(application), store, scope)
         conversationWatches = ConversationWatchManager(store, scope)
+        presence = PresenceManager(store, scope)
         engine = ChatEngine(
             apiClient = apiClient,
             api = api,
             store = store,
             messageSync = messageSync,
             conversationWatches = conversationWatches,
+            presence = presence,
             appVersion = application.getString(R.string.x_app_version),
             latencyEnabled = { settings.snapshot().showLatency },
             onSessionInvalidated = { reason ->
@@ -110,6 +116,7 @@ object AppGraph {
                 session.clear()
                 messageSync.reset(clearPersisted = true)
                 conversationWatches.reset()
+                presence.reset()
                 store.clear()
                 AppLog.w("AppGraph", "session invalidated: $reason")
             },

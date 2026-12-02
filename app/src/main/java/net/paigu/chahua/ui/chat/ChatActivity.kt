@@ -126,6 +126,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -187,6 +188,8 @@ import net.paigu.chahua.ui.common.AuthAsyncImage
 import net.paigu.chahua.ui.common.UserAvatar
 import net.paigu.chahua.ui.common.UserProfileDialog
 import net.paigu.chahua.ui.common.formatTime
+import net.paigu.chahua.ui.common.groupPresenceText
+import net.paigu.chahua.ui.common.presenceText
 import net.paigu.chahua.ui.common.messagePreviewText
 import net.paigu.chahua.ui.common.renderMentionsAsText
 import net.paigu.chahua.ui.chat.components.AttachMenuSheet
@@ -380,6 +383,16 @@ internal fun ChatScreen(
     val quickReactions by viewModel.quickReactionEmojis.collectAsState()
     val pendingForward by viewModel.pendingForward.collectAsState()
     val readReceiptId by viewModel.readReceiptId.collectAsState()
+    val peerPresence by viewModel.peerPresence.collectAsState()
+    val groupPresence by viewModel.groupPresence.collectAsState()
+    // 「N 分钟前」这类文案需要按时间推进重算：每 30 秒刷新一次时间戳即可。
+    var presenceNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            presenceNow = System.currentTimeMillis()
+        }
+    }
     val context = LocalContext.current
     val me = viewModel.myUser()
     val appSettings = LocalAppSettings.current
@@ -869,13 +882,26 @@ internal fun ChatScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (uiState.threadMode) {
-                            Text(
-                                text = stringResource(R.string.chat_thread_subtitle, uiState.threadReplyCount),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        // 第二行固定保留高度：话题显示回复数；私聊显示对端在线状态；
+                        // 群聊显示「N 位成员，M 人在线」。没有内容时用空格占位，避免标题跳动。
+                        val subtitle = when {
+                            uiState.threadMode ->
+                                stringResource(R.string.chat_thread_subtitle, uiState.threadReplyCount)
+
+                            uiState.isDm -> presenceText(peerPresence, presenceNow)
+                            else -> groupPresenceText(groupPresence)
+                        } ?: " "
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (!uiState.threadMode && peerPresence?.online == true) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 },
                 navigationIcon = {

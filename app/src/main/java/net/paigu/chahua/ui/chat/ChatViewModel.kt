@@ -43,7 +43,10 @@ import net.paigu.chahua.data.MAX_REACTIONS_PER_USER_PER_MESSAGE
 import net.paigu.chahua.core.AppGraph
 import net.paigu.chahua.data.models.ListMessagesResponse
 import net.paigu.chahua.data.realtime.ConversationRef
+import net.paigu.chahua.data.realtime.GroupPresenceSnapshot
 import net.paigu.chahua.data.realtime.MessageSyncEvent
+import net.paigu.chahua.data.realtime.PresenceScope
+import net.paigu.chahua.data.realtime.UserPresence
 import net.paigu.chahua.R
 import net.paigu.chahua.service.ChatMessagingService
 import net.paigu.chahua.ui.media.VideoCompressor
@@ -86,6 +89,22 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val readReceiptId: StateFlow<String?> = combine(store.readReceipts, _chatId) { receipts, chatId ->
         chatId?.let { receipts[it] }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** DM 对端 uid（在线状态订阅范围）。 */
+    private val _peerUid = MutableStateFlow<Int?>(null)
+
+    /** DM 对端的在线状态（`presence.watch` 的服务端快照）。 */
+    val peerPresence: StateFlow<UserPresence?> = combine(store.userPresence, _peerUid) { presence, uid ->
+        uid?.let { presence[it] }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** 群聊的成员数 / 在线人数。 */
+    val groupPresence: StateFlow<GroupPresenceSnapshot?> = combine(store.groupPresence, _chatId) { presence, chatId ->
+        chatId?.let { presence[it] }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** `presence.watch` 的调用方标识（切换会话时整体替换）。 */
+    private val presenceOwner = Any()
 
     /** 多选锚点：用于「选择到这里」扩选。 */
     private var selectionAnchor: String? = null
@@ -137,6 +156,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         pendingReadId = null
         _chatId.value = chatId
         _threadId.value = threadId
+        _peerUid.value = null
+        // 切换会话时先释放上一个会话的在线状态订阅。
+        AppGraph.presence.unwatch(presenceOwner)
         _pending.value = emptyList()
         _messages.value = emptyList()
         _mentionCandidates.value = emptyList()
@@ -203,6 +225,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         // 私聊已读回执：进入会话时取一次对端可见游标，之后靠事件 + REST 刷新。
                         runCatching { api.readReceipt(chatId, threadId) }
                             .onSuccess { receipt -> store.setReadReceipt(chatId, receipt.lastReadMessageId) }
+                        info.peer?.uid?.let { peerUid ->
+                            _peerUid.value = peerUid
+                            AppGraph.presence.watch(presenceOwner, PresenceScope(userIds = listOf(peerUid)))
+                        }
+                    } else {
+                        // 群聊：订阅聚合在线人数（成员数 / 在线数），标题第二行直接展示。
+                        AppGraph.presence.watch(presenceOwner, PresenceScope(chatIds = listOf(chatId)))
                     }
                 }
             refreshPins(chatId)
@@ -1518,6 +1547,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         AppGraph.conversationWatches.unwatchStateScopes(watchStatesOwner)
+        AppGraph.presence.unwatch(presenceOwner)
         _chatId.value?.let { AppGraph.messageSync.clearPriorityChat(it) }
         super.onCleared()
     }
