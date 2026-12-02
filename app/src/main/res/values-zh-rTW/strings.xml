@@ -576,4 +576,5 @@
     <string name="conversation_load_newer">載入更新的訊息</string>
     <string name="chat_jump_mentions">跳到下一則 @ 提及</string>
     <string name="chat_jump_reactions">跳到下一則有表態的訊息</string>
+    <string name="voice_bar_title">語音訊息</string>
 </resources>

@@ -206,6 +206,7 @@ import net.paigu.chahua.ui.chat.components.ReplyBanner
 import net.paigu.chahua.ui.chat.components.StickerPanel
 import net.paigu.chahua.ui.chat.components.SystemMessageLine
 import net.paigu.chahua.ui.chat.components.VoicePhase
+import net.paigu.chahua.ui.chat.components.VoicePlaybackBar
 import net.paigu.chahua.ui.chat.components.VoiceRecorderRef
 import net.paigu.chahua.ui.chat.components.VoiceRecordingPanel
 import net.paigu.chahua.ui.chat.components.chatItemKey
@@ -392,6 +393,11 @@ internal fun ChatScreen(
     val groupPresence by viewModel.groupPresence.collectAsState()
     val mentionJumpIds by viewModel.mentionJumpIds.collectAsState()
     val reactionJumpIds by viewModel.reactionJumpIds.collectAsState()
+    val voiceState by net.paigu.chahua.ui.chat.components.VoicePlayback.state.collectAsState()
+    // 语音倍速是持久化设置：进入页面时把状态同步一次（未播放时也能显示正确的倍速）。
+    LaunchedEffect(Unit) {
+        net.paigu.chahua.ui.chat.components.VoicePlayback.syncSpeedWithSettings()
+    }
     // 「N 分钟前」这类文案需要按时间推进重算：每 30 秒刷新一次时间戳即可。
     var presenceNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -1581,13 +1587,24 @@ internal fun ChatScreen(
                             .padding(horizontal = 12.dp, vertical = 4.dp),
                     )
                 }
-                // 浮动日期压在置顶横幅下方，避免两块浮层重叠。
+                // 浮动日期压在置顶横幅下方，避免两块浮层重叠；吸顶语音条出现时再往下让位。
                 FloatingDateLabel(
                     text = floatingDateText,
                     visible = floatingDateVisible,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = if (uiState.pins.isNotEmpty() && !uiState.threadMode) 60.dp else 6.dp),
+                        .padding(
+                            top = when {
+                                voiceState.url != null -> 64.dp
+                                uiState.pins.isNotEmpty() && !uiState.threadMode -> 60.dp
+                                else -> 6.dp
+                            },
+                        ),
+                )
+                VoicePlaybackBar(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
                 )
             }
             // 右下角浮层：未读 @ / 未读表态 / 回到最新，按可用性从下往上堆叠。

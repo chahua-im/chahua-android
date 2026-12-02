@@ -578,4 +578,5 @@
     <string name="conversation_load_newer">Load newer messages</string>
     <string name="chat_jump_mentions">Jump to next mention</string>
     <string name="chat_jump_reactions">Jump to next message with reactions</string>
+    <string name="voice_bar_title">Voice message</string>
 </resources>

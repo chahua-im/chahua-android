@@ -128,6 +128,8 @@ data class AppSettings(
     val logLevel: String = LogLevelOption.INFO.key,
     /** 开发者设置里的推送方式，默认自动（前台服务 + FCM 兜底）。 */
     val pushMethod: String = PushMethodOption.AUTO.key,
+    /** 语音消息播放倍速（1.0 / 1.5 / 2.0），跨会话记忆。 */
+    val voicePlaybackSpeed: Float = 1f,
 ) {
     /** 快捷表情条：设置里钉住的优先，其余取最近用过的，最多 [MAX_PINNED_REACTIONS] 个。 */
     fun quickReactionEmojis(): List<String> =
@@ -171,6 +173,7 @@ class SettingsManager(context: Context) {
         val RECENT_REACTIONS = stringPreferencesKey("recent_reactions")
         val LOG_LEVEL = stringPreferencesKey("log_level")
         val PUSH_METHOD = stringPreferencesKey("push_method")
+        val VOICE_PLAYBACK_SPEED = stringPreferencesKey("voice_playback_speed")
     }
 
     private companion object {
@@ -214,6 +217,7 @@ class SettingsManager(context: Context) {
             ),
             logLevel = p[Keys.LOG_LEVEL] ?: LogLevelOption.INFO.key,
             pushMethod = p[Keys.PUSH_METHOD] ?: PushMethodOption.AUTO.key,
+            voicePlaybackSpeed = normalizeVoiceSpeed(p[Keys.VOICE_PLAYBACK_SPEED]),
         )
     }
 
@@ -391,6 +395,13 @@ class SettingsManager(context: Context) {
         snapshot = snapshot.copy(pushMethod = normalized)
     }
 
+    /** 语音播放倍速：只接受 1.0 / 1.5 / 2.0，其他值回落到 1.0。 */
+    suspend fun setVoicePlaybackSpeed(speed: Float) {
+        val normalized = normalizeVoiceSpeed(speed.toString())
+        prefs.edit { it[Keys.VOICE_PLAYBACK_SPEED] = normalized.toString() }
+        snapshot = snapshot.copy(voicePlaybackSpeed = normalized)
+    }
+
     private fun normalizePinnedReactions(reactions: List<String>?): List<String> =
         reactions.orEmpty().distinct().filter { it.isNotBlank() }.take(MAX_PINNED_REACTIONS)
 
@@ -401,6 +412,16 @@ class SettingsManager(context: Context) {
 
     private fun decodeList(value: String?): List<String>? =
         value?.takeIf { it.isNotEmpty() }?.split(LIST_SEPARATOR)
+}
+
+/** 语音倍速只允许 1.0 / 1.5 / 2.0。 */
+internal fun normalizeVoiceSpeed(raw: String?): Float {
+    val value = raw?.toFloatOrNull() ?: 1f
+    return when {
+        value >= 1.9f -> 2f
+        value >= 1.4f -> 1.5f
+        else -> 1f
+    }
 }
 
 /** 按用户选择的语言包装 Context，使 stringResource 等读取对应语言资源。 */
