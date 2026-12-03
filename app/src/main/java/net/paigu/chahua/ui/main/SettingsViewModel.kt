@@ -255,6 +255,16 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { AppGraph.settings.setLogLevel(key) }
     }
 
+    /** 高级设置：出错时是否把脱敏诊断写入应用日志。 */
+    fun setShowDiagnosticsOnError(enabled: Boolean) {
+        viewModelScope.launch { AppGraph.settings.setShowDiagnosticsOnError(enabled) }
+    }
+
+    /** 生成一份可复制的脱敏诊断（不包含任何凭据或消息内容）。 */
+    fun diagnosticsReport(): String = net.paigu.chahua.data.Diagnostics.format(
+        net.paigu.chahua.data.Diagnostics.collect(),
+    )
+
     /** 切换推送方式：立即对齐服务端订阅（仅 WebSocket 会退订 FCM）。 */
     fun setPushMethod(key: String) {
         viewModelScope.launch {

@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -153,6 +154,7 @@ internal fun HomeScreen(
     onOpenNotifications: () -> Unit,
     onOpenFriendVerification: () -> Unit,
     onOpenPrivacy: () -> Unit,
+    onOpenAdvanced: () -> Unit,
     onOpenDeveloper: () -> Unit,
     onRevealDeveloper: () -> Unit,
     onLogout: () -> Unit,
@@ -246,6 +248,12 @@ internal fun HomeScreen(
                     icon = Icons.Filled.Lock,
                     title = stringResource(R.string.settings_privacy),
                     onClick = onOpenPrivacy,
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                SettingsEntryRow(
+                    icon = Icons.Filled.Tune,
+                    title = stringResource(R.string.settings_advanced),
+                    onClick = onOpenAdvanced,
                 )
                 if (developerEnabled) {
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))

@@ -653,4 +653,13 @@
     <string name="chat_settings_membership_messages_desc">关闭后群里不再显示「xxx 加入/退出群聊」这类系统消息。</string>
     <string name="chat_settings_synced_note">这两项偏好保存在服务端，多设备之间自动同步。</string>
     <string name="chat_settings_load_failed">聊天偏好加载失败</string>
+
+    <!-- 阶段 3：高级设置与诊断 -->
+    <string name="settings_advanced">高级</string>
+    <string name="advanced_show_diagnostics">出错时记录诊断信息</string>
+    <string name="advanced_show_diagnostics_desc">请求失败时把一份脱敏诊断写入应用日志，可在开发者菜单的日志查看器里复制。</string>
+    <string name="advanced_copy_diagnostics">复制诊断信息</string>
+    <string name="advanced_copy_diagnostics_desc">版本、设备、服务器地址、连接与推送状态；不含凭据和消息内容。</string>
+    <string name="advanced_diagnostics_note">诊断不会包含 JWT、推送令牌、消息文本或联系人。</string>
+    <string name="advanced_copied">诊断信息已复制</string>
 </resources>

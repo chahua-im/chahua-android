@@ -655,4 +655,13 @@
     <string name="chat_settings_membership_messages_desc">Hide system messages such as “X joined the chat” in groups.</string>
     <string name="chat_settings_synced_note">These preferences are stored on the server and shared across your devices.</string>
     <string name="chat_settings_load_failed">Couldn\'t load chat preferences</string>
+
+    <!-- Stage 3: advanced settings and diagnostics -->
+    <string name="settings_advanced">Advanced</string>
+    <string name="advanced_show_diagnostics">Log diagnostics on errors</string>
+    <string name="advanced_show_diagnostics_desc">Write a redacted diagnostics block to the app log when a request fails, so you can copy it from the developer log viewer.</string>
+    <string name="advanced_copy_diagnostics">Copy diagnostics</string>
+    <string name="advanced_copy_diagnostics_desc">Version, device, server host, connection and push state — no credentials or message content.</string>
+    <string name="advanced_diagnostics_note">Diagnostics never include your JWT, push token, message text or contacts.</string>
+    <string name="advanced_copied">Diagnostics copied</string>
 </resources>

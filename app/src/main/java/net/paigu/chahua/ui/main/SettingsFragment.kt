@@ -225,6 +225,7 @@ private enum class SettingsPage(val titleRes: Int) {
     NOTIFICATIONS(R.string.settings_notifications),
     FRIEND_VERIFICATION(R.string.settings_friend_verification),
     NOTIFICATION_CATEGORY(R.string.settings_notifications),
+    ADVANCED(R.string.settings_advanced),
     PRIVACY(R.string.settings_privacy),
     BLOCKED_USERS(R.string.privacy_blocked_users),
     PRESENCE(R.string.privacy_presence),
@@ -276,6 +277,7 @@ private fun SettingsScreen(
             SettingsPage.NOTIFICATIONS,
             SettingsPage.FRIEND_VERIFICATION,
             SettingsPage.PRIVACY,
+            SettingsPage.ADVANCED,
             SettingsPage.DEVELOPER -> navigate(SettingsPage.HOME)
             SettingsPage.NOTIFICATION_CATEGORY -> navigate(SettingsPage.NOTIFICATIONS)
             SettingsPage.BLOCKED_USERS,
@@ -318,6 +320,7 @@ private fun SettingsScreen(
             onOpenNotifications = { navigate(SettingsPage.NOTIFICATIONS) },
             onOpenFriendVerification = { navigate(SettingsPage.FRIEND_VERIFICATION) },
             onOpenPrivacy = { navigate(SettingsPage.PRIVACY) },
+            onOpenAdvanced = { navigate(SettingsPage.ADVANCED) },
             onOpenDeveloper = { navigate(SettingsPage.DEVELOPER) },
             onRevealDeveloper = { viewModel.setDeveloperEnabled(true) },
             onLogout = viewModel::logout,
@@ -446,6 +449,10 @@ private fun SettingsScreen(
             onBack = { navigate(SettingsPage.NOTIFICATIONS) },
         )
         SettingsPage.FRIEND_VERIFICATION -> FriendVerificationScreen(
+            viewModel = viewModel,
+            onBack = { navigate(SettingsPage.HOME) },
+        )
+        SettingsPage.ADVANCED -> AdvancedSettingsScreen(
             viewModel = viewModel,
             onBack = { navigate(SettingsPage.HOME) },
         )
