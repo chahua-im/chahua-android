@@ -615,4 +615,35 @@
     <string name="privacy_exceptions_clear_title">Clear all exceptions?</string>
     <string name="privacy_exceptions_clear_message">Everyone will follow the global setting again.</string>
     <string name="privacy_exceptions_edit_hint">Choose how this friend is treated.</string>
+
+    <!-- Stage 3: notification categories, exceptions and per-chat mute modes -->
+    <string name="notification_chat_section">Chat notifications</string>
+    <string name="notification_category_direct">Direct chats</string>
+    <string name="notification_category_group">Group chats</string>
+    <string name="notification_category_default">Notify by default</string>
+    <string name="notification_always_on">On</string>
+    <string name="notification_always_off">Off</string>
+    <string name="notification_exception_count">%1$d exception(s)</string>
+    <string name="notification_exceptions_title">Exceptions (%1$d)</string>
+    <string name="notification_exceptions_add">Add exception</string>
+    <string name="notification_exceptions_empty">No exceptions in this category</string>
+    <string name="notification_exceptions_load_failed">Couldn\'t load exceptions</string>
+    <string name="notification_exceptions_clear">Clear all exceptions</string>
+    <string name="notification_exceptions_clear_title">Clear all exceptions?</string>
+    <string name="notification_exceptions_clear_message">Every chat in this category will follow the account default again.</string>
+    <string name="notification_remove_exception">Reset</string>
+    <string name="notification_load_more">Load more</string>
+    <string name="notification_exceptions_picker_empty">No chats available to add</string>
+    <string name="notification_muted">Muted</string>
+    <string name="notification_unmuted">Notifications on</string>
+    <string name="notification_archived">Archived</string>
+    <string name="notification_chat_settings">Chat notifications</string>
+    <string name="notification_mode_inherit">Follow account default</string>
+    <string name="notification_mode_always_unmuted">Always notify</string>
+    <string name="notification_mode_always_muted">Always muted</string>
+    <string name="notification_mute_1h">Mute for 1 hour</string>
+    <string name="notification_mute_8h">Mute for 8 hours</string>
+    <string name="notification_mute_1d">Mute for 1 day</string>
+    <string name="notification_mute_7d">Mute for 7 days</string>
+    <string name="notification_save_failed">Save failed: %1$s</string>
 </resources>

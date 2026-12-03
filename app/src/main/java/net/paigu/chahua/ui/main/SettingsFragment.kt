@@ -155,6 +155,7 @@ class SettingsFragment : Fragment() {
     private val stickersViewModel: StickersViewModel by viewModels()
     private val savedMessagesViewModel: SavedMessagesViewModel by viewModels()
     private val privacyViewModel: PrivacyViewModel by viewModels()
+    private val notificationSettingsViewModel: NotificationSettingsViewModel by viewModels()
 
     override fun onCreateView(
         inflater: android.view.LayoutInflater,
@@ -178,6 +179,7 @@ class SettingsFragment : Fragment() {
                             stickersViewModel = stickersViewModel,
                             savedMessagesViewModel = savedMessagesViewModel,
                             privacyViewModel = privacyViewModel,
+                            notificationSettingsViewModel = notificationSettingsViewModel,
                             onLoggedOut = {
                                 startActivity(
                                     Intent(requireContext(), AuthActivity::class.java).addFlags(
@@ -219,6 +221,7 @@ private enum class SettingsPage(val titleRes: Int) {
     STICKER_PACK(R.string.settings_emoji_stickers),
     NOTIFICATIONS(R.string.settings_notifications),
     FRIEND_VERIFICATION(R.string.settings_friend_verification),
+    NOTIFICATION_CATEGORY(R.string.settings_notifications),
     PRIVACY(R.string.settings_privacy),
     BLOCKED_USERS(R.string.privacy_blocked_users),
     PRESENCE(R.string.privacy_presence),
@@ -232,6 +235,7 @@ private fun SettingsScreen(
     stickersViewModel: StickersViewModel,
     savedMessagesViewModel: SavedMessagesViewModel,
     privacyViewModel: PrivacyViewModel,
+    notificationSettingsViewModel: NotificationSettingsViewModel,
     onLoggedOut: () -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -242,6 +246,7 @@ private fun SettingsScreen(
 
     var pageName by rememberSaveable { mutableStateOf(SettingsPage.HOME.name) }
     var selectedPackId by rememberSaveable { mutableStateOf<String?>(null) }
+    var notificationCategory by rememberSaveable { mutableStateOf(NotificationCategory.GROUP) }
 
     val page = remember(pageName) { SettingsPage.valueOf(pageName) }
     // BackHandler 的回调可能捕获到旧的一次组合，这里始终读取最新页面状态。
@@ -267,6 +272,7 @@ private fun SettingsScreen(
             SettingsPage.FRIEND_VERIFICATION,
             SettingsPage.PRIVACY,
             SettingsPage.DEVELOPER -> navigate(SettingsPage.HOME)
+            SettingsPage.NOTIFICATION_CATEGORY -> navigate(SettingsPage.NOTIFICATIONS)
             SettingsPage.BLOCKED_USERS,
             SettingsPage.PRESENCE,
             SettingsPage.READ_RECEIPTS -> navigate(SettingsPage.PRIVACY)
@@ -414,10 +420,20 @@ private fun SettingsScreen(
         }
         SettingsPage.NOTIFICATIONS -> NotificationsScreen(
             settings = settings,
+            notificationViewModel = notificationSettingsViewModel,
             onNotificationsEnabledChange = viewModel::setNotificationsEnabled,
             onPersistentNotificationEnabledChange = viewModel::setPersistentNotificationEnabled,
             onRequestIgnoreBatteryOptimization = viewModel::requestIgnoreBatteryOptimization,
+            onOpenCategory = { kind ->
+                notificationCategory = kind
+                navigate(SettingsPage.NOTIFICATION_CATEGORY)
+            },
             onBack = { navigate(SettingsPage.HOME) },
+        )
+        SettingsPage.NOTIFICATION_CATEGORY -> NotificationCategoryScreen(
+            kind = notificationCategory,
+            viewModel = notificationSettingsViewModel,
+            onBack = { navigate(SettingsPage.NOTIFICATIONS) },
         )
         SettingsPage.FRIEND_VERIFICATION -> FriendVerificationScreen(
             viewModel = viewModel,

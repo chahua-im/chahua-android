@@ -671,6 +671,10 @@ data class GroupInfoDto(
     val visibility: String = "private",
     val createdAt: String? = null,
     val mutedUntil: String? = null,
+    /** null 表示跟随账号默认值；true 永久静音；false 永久通知。 */
+    val muteOverride: Boolean? = null,
+    /** 服务端算好的最终静音状态（含账号默认值与临时静音）。 */
+    val isMuted: Boolean = false,
     val myRole: String? = null,
     val kind: String = "group",
     /** DM 会话中的对端用户；普通群聊为 null。 */

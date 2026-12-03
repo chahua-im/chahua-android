@@ -613,4 +613,35 @@
     <string name="privacy_exceptions_clear_title">清空全部例外？</string>
     <string name="privacy_exceptions_clear_message">所有人都会重新跟随全局设置。</string>
     <string name="privacy_exceptions_edit_hint">选择对这个好友的处理方式。</string>
+
+    <!-- 阶段 3：通知分类、例外与单会话静音模式 -->
+    <string name="notification_chat_section">聊天通知</string>
+    <string name="notification_category_direct">私聊</string>
+    <string name="notification_category_group">群聊</string>
+    <string name="notification_category_default">默认接收通知</string>
+    <string name="notification_always_on">已开启</string>
+    <string name="notification_always_off">已关闭</string>
+    <string name="notification_exception_count">%1$d 条例外</string>
+    <string name="notification_exceptions_title">例外（%1$d）</string>
+    <string name="notification_exceptions_add">添加例外</string>
+    <string name="notification_exceptions_empty">这个分类还没有例外</string>
+    <string name="notification_exceptions_load_failed">例外列表加载失败</string>
+    <string name="notification_exceptions_clear">清空全部例外</string>
+    <string name="notification_exceptions_clear_title">清空全部例外？</string>
+    <string name="notification_exceptions_clear_message">这个分类下的所有会话都会重新跟随账号默认值。</string>
+    <string name="notification_remove_exception">恢复默认</string>
+    <string name="notification_load_more">加载更多</string>
+    <string name="notification_exceptions_picker_empty">没有可添加的会话</string>
+    <string name="notification_muted">已静音</string>
+    <string name="notification_unmuted">通知开启</string>
+    <string name="notification_archived">已归档</string>
+    <string name="notification_chat_settings">聊天通知</string>
+    <string name="notification_mode_inherit">跟随账号默认值</string>
+    <string name="notification_mode_always_unmuted">始终通知</string>
+    <string name="notification_mode_always_muted">始终静音</string>
+    <string name="notification_mute_1h">静音 1 小时</string>
+    <string name="notification_mute_8h">静音 8 小时</string>
+    <string name="notification_mute_1d">静音 1 天</string>
+    <string name="notification_mute_7d">静音 7 天</string>
+    <string name="notification_save_failed">保存失败：%1$s</string>
 </resources>

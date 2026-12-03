@@ -299,6 +299,38 @@ class GroupInfoViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    /**
+     * 设置会话通知模式（跟随默认 / 永久通知 / 永久静音 / 临时静音）。
+     *
+     * 服务端返回合并后的绝对状态；同时把静音时间写回会话列表缓存，
+     * 让列表与通知页立刻看到一致的结果。
+     */
+    fun setNotificationMode(
+        mode: String,
+        durationSeconds: Long?,
+        onResult: (Boolean) -> Unit,
+    ) {
+        val chatId = chatId ?: return
+        viewModelScope.launch {
+            runCatching { api.updateChatNotificationSetting(chatId, mode, durationSeconds) }
+                .onSuccess { saved ->
+                    store.setChatMuted(chatId, saved.mutedUntil)
+                    _uiState.value = _uiState.value.copy(
+                        info = _uiState.value.info?.copy(
+                            mutedUntil = saved.mutedUntil,
+                            muteOverride = saved.muteOverride,
+                            isMuted = saved.isMuted,
+                        ),
+                    )
+                    onResult(true)
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(error = it.message)
+                    onResult(false)
+                }
+        }
+    }
+
     /** 更新群名称与简介（管理员）。 */
     fun updateInfo(
         name: String,
