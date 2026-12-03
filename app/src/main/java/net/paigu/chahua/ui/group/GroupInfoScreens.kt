@@ -13,6 +13,8 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +43,9 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.People
@@ -156,6 +161,8 @@ internal fun InfoContent(
     onOpenSaved: () -> Unit,
     onOpenMembers: () -> Unit,
     onOpenInvites: () -> Unit,
+    onOpenThreads: () -> Unit,
+    onOpenManage: () -> Unit,
     onToggleMute: () -> Unit,
     onLeaveClick: () -> Unit,
     onOpenMedia: (url: String, kind: String, fileName: String?) -> Unit,
@@ -230,6 +237,8 @@ internal fun InfoContent(
                         onOpenSaved = onOpenSaved,
                         onOpenMembers = onOpenMembers,
                         onOpenInvites = onOpenInvites,
+                        onOpenThreads = onOpenThreads,
+                        onOpenManage = onOpenManage,
                         onToggleMute = onToggleMute,
                         onLeaveClick = onLeaveClick,
                     )
@@ -316,6 +325,8 @@ private fun GroupInfoHeader(
     onOpenSaved: () -> Unit,
     onOpenMembers: () -> Unit,
     onOpenInvites: () -> Unit,
+    onOpenThreads: () -> Unit,
+    onOpenManage: () -> Unit,
     onToggleMute: () -> Unit,
     onLeaveClick: () -> Unit,
 ) {
@@ -345,9 +356,12 @@ private fun GroupInfoHeader(
             )
         }
         Spacer(modifier = Modifier.height(20.dp))
+        // 入口较多时横向滚动，窄屏也能全部点到。
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             GroupActionButton(
                 icon = Icons.Filled.Search,
@@ -365,6 +379,11 @@ private fun GroupInfoHeader(
                 onClick = onOpenMembers,
             )
             GroupActionButton(
+                icon = Icons.Filled.Forum,
+                label = stringResource(R.string.group_threads),
+                onClick = onOpenThreads,
+            )
+            GroupActionButton(
                 icon = if (viewModel.isMuted()) {
                     Icons.Filled.NotificationsOff
                 } else {
@@ -380,6 +399,11 @@ private fun GroupInfoHeader(
                     icon = Icons.Filled.Link,
                     label = stringResource(R.string.group_invites),
                     onClick = onOpenInvites,
+                )
+                GroupActionButton(
+                    icon = Icons.Filled.Tune,
+                    label = stringResource(R.string.group_manage),
+                    onClick = onOpenManage,
                 )
             }
         }
@@ -636,10 +660,14 @@ internal fun InvitesContent(
     }
 }
 
-private fun buildInviteUrl(code: String): String {
-    val base = AppGraph.session.snapshot().serverUrl.trimEnd('/')
-    return "$base/chats/join/$code"
-}
+/**
+ * 邀请链接：页面域 + `/chats/join/{code}`。
+ *
+ * 不能用 `serverUrl`（那是带 `/_api` 的 API 域，分享出去打不开、也不在 App Links 的 host
+ * 声明里）。这里用全限定名引用常量，避免为此新增 import 影响其它代码。
+ */
+private fun buildInviteUrl(code: String): String =
+    "${net.paigu.chahua.data.SessionManager.PAGE_ORIGIN}/chats/join/$code"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -944,6 +972,7 @@ internal fun MembersContent(
     state: GroupInfoUiState,
     viewModel: GroupInfoViewModel,
     onOpenMember: (UserDto) -> Unit,
+    onMemberActions: (MemberDto) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var query by remember { mutableStateOf("") }
@@ -1019,6 +1048,10 @@ internal fun MembersContent(
                                     ),
                                 )
                             },
+                            // 管理员点「⋯」直接开操作弹窗；普通成员不显示该入口。
+                            showActions = state.info?.canManage == true &&
+                                member.uid != AppGraph.session.snapshot().me?.uid,
+                            onActions = { onMemberActions(member) },
                         )
                         HorizontalDivider()
                     }
@@ -1045,6 +1078,8 @@ internal fun MembersContent(
 private fun MemberRow(
     member: MemberDto,
     onClick: () -> Unit,
+    showActions: Boolean,
+    onActions: () -> Unit,
 ) {
     val showUidInChat = LocalAppSettings.current.showUidInChat
     Row(
@@ -1069,13 +1104,12 @@ private fun MemberRow(
                 fontWeight = FontWeight.Medium,
             )
             Text(
-                text = stringResource(
-                    if (member.role == "admin") {
-                        R.string.group_member_admin
-                    } else {
-                        R.string.group_member
-                    },
-                ),
+                text = if (member.role == "admin") {
+                    stringResource(R.string.group_member_admin)
+                } else {
+                    // 普通成员且被单独限制发言时，副标题直接显示限制档位。
+                    stringResource(speakingModeLabelRes(member.speakingMode))
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1086,6 +1120,16 @@ private fun MemberRow(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+        if (showActions) {
+            IconButton(onClick = onActions, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.MoreVert,
+                    contentDescription = stringResource(R.string.member_actions),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }
