@@ -1,0 +1,43 @@
+# App Links 部署清单
+
+Android 客户端把下面这些链接识别为应用内深链（`AndroidManifest.xml` 里 `autoVerify` 的目标域是 `chahua.app`）：
+
+| 链接形态 | 行为 |
+|---|---|
+| `https://chahua.app/m/{encoded}` | 打开对应消息（可跨会话定位并高亮） |
+| `https://chahua.app/chats/chat/{chatId}` | 打开会话 |
+| `https://chahua.app/chats/chat/{chatId}/thread/{rootId}` | 打开话题 |
+| `https://chahua.app/chats/chat/{chatId}#msg={messageId}` | 打开会话并定位消息 |
+| `https://chahua.app/chats/join/{code}` | 打开邀请码兑换页并预填邀请码 |
+
+## 需要部署的文件
+
+把本目录下的 `assetlinks.json` 放到网站的 **`/.well-known/assetlinks.json`**，最终地址是：
+
+```
+https://chahua.app/.well-known/assetlinks.json
+```
+
+要求：
+
+- 必须是 HTTPS、证书有效、**返回 200 且不跳转**（校验器不跟随 301/302）；
+- `Content-Type: application/json`；
+- 把 `sha256_cert_fingerprints` 里的 `REPLACE_WITH_APP_SIGNING_SHA256` 换成真实签名证书指纹
+  （冒号分隔的大写十六进制）：
+
+```bash
+keytool -list -v -keystore <keystore 路径> -alias <alias> | grep SHA256
+```
+
+- 如果走 Google Play 的 Play App Signing，数组里要**同时**放「Play 应用签名证书」和「上传密钥证书」
+  两个指纹，否则商店安装的包验证不过；
+- debug 包指纹与 release 不同，本地联调可临时把 debug 指纹加进同一数组，上线前移除。
+
+## 验证
+
+```bash
+adb shell pm get-app-links net.paigu.chahua          # 期望 chahua.app 显示 verified
+adb shell pm verify-app-links --re-verify net.paigu.chahua
+```
+
+未验证时功能不会崩：链接仍会被系统投递给 App（走应用选择器），只是不能默认直达。
