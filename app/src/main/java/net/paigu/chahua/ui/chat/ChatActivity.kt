@@ -387,6 +387,15 @@ internal fun ChatScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val messages by viewModel.messages.collectAsState()
+    // 系统消息里的目标用户可能只带 uid（入群/退群/被添加）；用已加载消息的发送者与 DM 对端补全资料。
+    val senderDirectory = remember(messages, uiState.peer) {
+        buildMap {
+            messages.forEach { item ->
+                (item as? ChatItem.Server)?.message?.sender?.let { put(it.uid, it) }
+            }
+            uiState.peer?.let { put(it.uid, it.toUserDto()) }
+        }
+    }
     val connectionState by viewModel.connectionState.collectAsState()
     val latencyMs by viewModel.latencyMs.collectAsState()
     val quickReactions by viewModel.quickReactionEmojis.collectAsState()
@@ -1396,7 +1405,9 @@ internal fun ChatScreen(
                                 SystemMessageLine(
                                     message = item.message,
                                     onOpenMessage = { id -> viewModel.jumpToMessage(id) },
-                                    onOpenUser = { user -> profileUser = user },
+                                    onOpenUser = { user ->
+                                        profileUser = senderDirectory[user.uid] ?: user
+                                    },
                                     modifier = itemModifier,
                                 )
                             } else MessageBubble(

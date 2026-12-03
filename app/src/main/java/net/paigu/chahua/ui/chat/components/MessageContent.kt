@@ -55,6 +55,7 @@ import net.paigu.chahua.data.models.placeholderKind
 import net.paigu.chahua.ui.common.AuthAsyncImage
 import net.paigu.chahua.ui.common.UserAvatar
 import net.paigu.chahua.ui.common.inviteCode
+import net.paigu.chahua.ui.common.systemMessageClickTarget
 import net.paigu.chahua.ui.common.systemMessageText
 
 /** 多选模式下每行开头的勾选标记。 */
@@ -119,8 +120,13 @@ internal fun SystemMessageLine(
     val senderName = message.sender.name?.takeIf { it.isNotBlank() }
         ?: stringResource(R.string.chat_system_someone)
     val text = systemMessageText(senderName, message.systemKind, message.message)
-    val targetMessageId = message.systemLinks?.messageId
-    val targetUid = message.systemLinks?.uid
+    val target = systemMessageClickTarget(
+        systemKind = message.systemKind,
+        links = message.systemLinks,
+        senderUid = message.sender.uid,
+    )
+    val targetMessageId = target.messageId
+    val targetUid = target.userUid
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -133,10 +139,16 @@ internal fun SystemMessageLine(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
-                .clickable {
+                .clickable(enabled = targetMessageId != null || targetUid != null) {
                     when {
                         targetMessageId != null -> onOpenMessage(targetMessageId)
-                        targetUid != null -> onOpenUser(UserDto(uid = targetUid))
+                        targetUid != null -> onOpenUser(
+                            if (targetUid == message.sender.uid) {
+                                message.sender
+                            } else {
+                                UserDto(uid = targetUid)
+                            },
+                        )
                     }
                 }
                 .padding(horizontal = 8.dp, vertical = 4.dp),

@@ -3,6 +3,40 @@ package net.paigu.chahua.ui.common
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import net.paigu.chahua.R
+import net.paigu.chahua.data.models.SystemMessageLinksDto
+import net.paigu.chahua.data.models.UserDto
+
+/** 系统消息的点击目标：优先跳到被指向的消息，其次打开相关用户的资料页。 */
+data class SystemMessageClickTarget(
+    val messageId: String? = null,
+    val userUid: Int? = null,
+)
+
+/**
+ * 计算一条系统消息点击后应该打开什么。
+ *
+ * - 置顶类消息带 `messageId`：跳到被置顶的消息；
+ * - 带 `uid` 的（被添加/被移除/被接受好友）：打开该用户的资料页；
+ * - 入群/退群这类 `sender` 就是当事人的消息，服务端不再单独给 `uid`，用发送者兜底。
+ *
+ * 规则与 Web 端 `system-message.ts` 一致：只有能定位到明确对象时才可点击。
+ */
+fun systemMessageClickTarget(
+    systemKind: String?,
+    links: SystemMessageLinksDto?,
+    senderUid: Int,
+): SystemMessageClickTarget {
+    links?.messageId?.takeIf { it.isNotBlank() }?.let {
+        return SystemMessageClickTarget(messageId = it)
+    }
+    links?.uid?.let { return SystemMessageClickTarget(userUid = it) }
+    return when (systemKind) {
+        "member_joined", "member_left", "friend_request_accepted" ->
+            SystemMessageClickTarget(userUid = senderUid)
+
+        else -> SystemMessageClickTarget()
+    }
+}
 
 /**
  * 系统消息的本地化文案。
