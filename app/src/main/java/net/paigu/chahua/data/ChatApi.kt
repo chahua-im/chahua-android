@@ -3,9 +3,28 @@ package net.paigu.chahua.data
 import java.io.InputStream
 import net.paigu.chahua.data.models.AcknowledgeReactionsBody
 import net.paigu.chahua.data.models.AuthTokenResponse
+import net.paigu.chahua.data.models.BlockUserBody
 import net.paigu.chahua.data.models.BulkDeleteMessagesBody
 import net.paigu.chahua.data.models.BulkDeletedDto
+import net.paigu.chahua.data.models.ChatNotificationSettingResponse
+import net.paigu.chahua.data.models.ChatSettingsResponse
 import net.paigu.chahua.data.models.CreateStickerPackBody
+import net.paigu.chahua.data.models.FriendPrivacyOverrideResponse
+import net.paigu.chahua.data.models.ListBlocksResponse
+import net.paigu.chahua.data.models.NotificationDefaultsResponse
+import net.paigu.chahua.data.models.NotificationExceptionsCleared
+import net.paigu.chahua.data.models.NotificationExceptionsResponse
+import net.paigu.chahua.data.models.PresenceSettingsResponse
+import net.paigu.chahua.data.models.PrivacyExceptionsResponse
+import net.paigu.chahua.data.models.ReadReceiptSettingsResponse
+import net.paigu.chahua.data.models.StickerPackDiscoveryResponse
+import net.paigu.chahua.data.models.UpdateChatSettingsBody
+import net.paigu.chahua.data.models.UpdateFriendPrivacyOverrideBody
+import net.paigu.chahua.data.models.UpdateNotificationDefaultsBody
+import net.paigu.chahua.data.models.UpdateNotificationSettingBody
+import net.paigu.chahua.data.models.UpdatePresenceSettingsBody
+import net.paigu.chahua.data.models.UpdateReadReceiptSettingsBody
+import net.paigu.chahua.data.models.UpdateStickerPackBody
 import net.paigu.chahua.data.models.CreateChatBody
 import net.paigu.chahua.data.models.CreateChatResponse
 import net.paigu.chahua.data.models.CreateFriendRequestBody
@@ -432,8 +451,50 @@ class ChatApi(
     suspend fun stickerDetail(stickerId: String): StickerDetailResponse =
         client.get("stickers/$stickerId")
 
-    suspend fun createStickerPack(name: String, description: String? = null): StickerPackSummaryDto =
-        client.post("stickers/packs", body = CreateStickerPackBody(name = name, description = description))
+    suspend fun createStickerPack(
+        name: String,
+        description: String? = null,
+        visibility: String? = null,
+    ): StickerPackSummaryDto = client.post(
+        "stickers/packs",
+        body = CreateStickerPackBody(name = name, description = description, visibility = visibility),
+    )
+
+    /**
+     * 贴纸包发现页（`GET /stickers/packs`）。
+     *
+     * 只返回公开且非空的贴纸包；[sort] 取 `trending`（近 30 天新增订阅）或 `subscribers`（总订阅）。
+     */
+    suspend fun discoverStickerPacks(
+        query: String? = null,
+        sort: String = "trending",
+        limit: Int = 20,
+        offset: Int = 0,
+    ): StickerPackDiscoveryResponse = client.get(
+        "stickers/packs",
+        buildMap {
+            query?.trim()?.takeIf { it.isNotEmpty() }?.let { put("q", it) }
+            put("sort", sort)
+            put("limit", limit.toString())
+            put("offset", offset.toString())
+        },
+    )
+
+    /** 修改自己创建的贴纸包（名称 / 简介 / 可见性）；省略的字段保持原值。 */
+    suspend fun updateStickerPack(
+        packId: String,
+        name: String? = null,
+        description: String? = null,
+        visibility: String? = null,
+    ): StickerPackSummaryDto = client.patch(
+        "stickers/packs/$packId",
+        body = UpdateStickerPackBody(name = name, description = description, visibility = visibility),
+    )
+
+    /** 删除自己创建的贴纸包（订阅者会收到实时通知）。 */
+    suspend fun deleteStickerPack(packId: String) {
+        client.noContent("DELETE", "stickers/packs/$packId")
+    }
 
     /** 订阅（收藏）一个贴纸包。 */
     suspend fun subscribeStickerPack(packId: String) {
@@ -485,6 +546,162 @@ class ChatApi(
             UpdateStickerPackOrderRequest(order = order),
         )
     }
+
+    // ---- 隐私：在线状态 / 已读回执 / 例外 ----
+
+    /** 当前用户的在线状态可见性（`GET /friends/me/presence-settings`）。 */
+    suspend fun presenceSettings(): PresenceSettingsResponse =
+        client.get("friends/me/presence-settings")
+
+    /** 更新在线状态可见性（everyone | friends | nobody）。 */
+    suspend fun updatePresenceSettings(visibility: String): PresenceSettingsResponse =
+        client.put(
+            "friends/me/presence-settings",
+            body = UpdatePresenceSettingsBody(visibility = visibility),
+        )
+
+    /** 当前用户的已读回执可见性（`GET /friends/me/read-receipt-settings`）。 */
+    suspend fun readReceiptSettings(): ReadReceiptSettingsResponse =
+        client.get("friends/me/read-receipt-settings")
+
+    /** 更新已读回执可见性（friends | nobody）。 */
+    suspend fun updateReadReceiptSettings(visibility: String): ReadReceiptSettingsResponse =
+        client.put(
+            "friends/me/read-receipt-settings",
+            body = UpdateReadReceiptSettingsBody(visibility = visibility),
+        )
+
+    /**
+     * 隐私例外列表。
+     *
+     * @param kind `presence` 或 `readReceipts`。
+     */
+    suspend fun privacyExceptions(
+        kind: String,
+        after: String? = null,
+        limit: Int = 50,
+    ): PrivacyExceptionsResponse = client.get(
+        "friends/me/privacy-exceptions",
+        buildMap {
+            put("kind", kind)
+            after?.let { put("after", it) }
+            put("limit", limit.toString())
+        },
+    )
+
+    /** 清空某一类隐私例外（把所有人恢复为跟随全局策略）。 */
+    suspend fun clearPrivacyExceptions(kind: String) {
+        client.noContent(
+            "DELETE",
+            "friends/me/privacy-exceptions",
+            buildMap { put("kind", kind) },
+        )
+    }
+
+    /** 单个好友的在线状态覆盖值（inherit | share | hide）。 */
+    suspend fun friendPresenceOverride(uid: Int): FriendPrivacyOverrideResponse =
+        client.get("friends/$uid/presence-settings")
+
+    suspend fun updateFriendPresenceOverride(uid: Int, overrideValue: String): FriendPrivacyOverrideResponse =
+        client.put(
+            "friends/$uid/presence-settings",
+            body = UpdateFriendPrivacyOverrideBody(overrideValue = overrideValue),
+        )
+
+    /** 单个好友的已读回执覆盖值（inherit | share | hide）。 */
+    suspend fun friendReadReceiptOverride(uid: Int): FriendPrivacyOverrideResponse =
+        client.get("friends/$uid/read-receipt-settings")
+
+    suspend fun updateFriendReadReceiptOverride(uid: Int, overrideValue: String): FriendPrivacyOverrideResponse =
+        client.put(
+            "friends/$uid/read-receipt-settings",
+            body = UpdateFriendPrivacyOverrideBody(overrideValue = overrideValue),
+        )
+
+    // ---- 拉黑 ----
+
+    /** 当前用户拉黑的人。 */
+    suspend fun blocks(): ListBlocksResponse = client.get("blocks")
+
+    suspend fun blockUser(uid: Int) {
+        client.noContentWithBody("POST", "blocks", BlockUserBody(uid = uid))
+    }
+
+    suspend fun unblockUser(uid: Int) {
+        client.noContent("DELETE", "blocks/$uid")
+    }
+
+    // ---- 通知默认值 / 例外 ----
+
+    /** 账号级通知默认值（群聊 / 私聊默认静音）。 */
+    suspend fun notificationDefaults(): NotificationDefaultsResponse =
+        client.get("users/me/notification-settings")
+
+    /** 只提交需要修改的字段，响应为合并后的绝对设置。 */
+    suspend fun updateNotificationDefaults(
+        groupMuted: Boolean? = null,
+        directMuted: Boolean? = null,
+    ): NotificationDefaultsResponse = client.patch(
+        "users/me/notification-settings",
+        body = UpdateNotificationDefaultsBody(
+            muteGroupChatsByDefault = groupMuted,
+            muteDirectChatsByDefault = directMuted,
+        ),
+    )
+
+    /**
+     * 通知例外（当前有非继承设置的会话）。
+     *
+     * @param kind `group` 或 `dm`。
+     */
+    suspend fun notificationExceptions(
+        kind: String,
+        after: String? = null,
+        limit: Int = 20,
+    ): NotificationExceptionsResponse = client.get(
+        "users/me/notification-exceptions",
+        buildMap {
+            put("kind", kind)
+            after?.let { put("after", it) }
+            put("limit", limit.toString())
+        },
+    )
+
+    /** 清空某一类通知例外（全部恢复为跟随账号默认值）。 */
+    suspend fun clearNotificationExceptions(kind: String): NotificationExceptionsCleared =
+        client.delete(
+            "users/me/notification-exceptions",
+            buildMap { put("kind", kind) },
+        )
+
+    /**
+     * 设置单个会话的通知模式。
+     *
+     * mode 取 [net.paigu.chahua.data.models.NotificationSettingMode] 里的常量；
+     * `temporarilyMuted` 时需要同时给出 [durationSeconds]。
+     */
+    suspend fun updateChatNotificationSetting(
+        chatId: String,
+        mode: String,
+        durationSeconds: Long? = null,
+    ): ChatNotificationSettingResponse = client.put(
+        "group/$chatId/notification-setting",
+        body = UpdateNotificationSettingBody(mode = mode, durationSeconds = durationSeconds),
+    )
+
+    // ---- 账号级聊天偏好 ----
+
+    /** 更新并返回合并后的聊天显示偏好（未提交的字段保持原值）。 */
+    suspend fun updateChatSettings(
+        showMembershipMessages: Boolean? = null,
+        showUnreadMessageCount: Boolean? = null,
+    ): ChatSettingsResponse = client.put(
+        "users/me/chat-settings",
+        body = UpdateChatSettingsBody(
+            showMembershipMessages = showMembershipMessages,
+            showUnreadMessageCount = showUnreadMessageCount,
+        ),
+    )
 
     // ---- 好友 ----
 
