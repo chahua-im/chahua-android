@@ -38,6 +38,7 @@ import net.paigu.chahua.data.models.ForwardMessagesBody
 import net.paigu.chahua.data.models.ForwardedMessagesResponseDto
 import net.paigu.chahua.data.models.FriendAddInfoResponse
 import net.paigu.chahua.data.models.FriendRequestDto
+import net.paigu.chahua.data.models.FriendRelationshipDto
 import net.paigu.chahua.data.models.FriendSettingsResponse
 import net.paigu.chahua.data.models.ListFriendRequestHistoryResponse
 import net.paigu.chahua.data.models.ListFriendsResponse
@@ -458,6 +459,10 @@ class ChatApi(
     suspend fun removeFriend(uid: Int) {
         client.noContent("DELETE", "friends/$uid")
     }
+
+    /** 与某个用户的关系壳（是否好友、是否互相拉黑、能否私聊）。 */
+    suspend fun friendRelationship(uid: Int): FriendRelationshipDto =
+        client.get("friends/$uid")
 
     // ---- 缇ゅ唴璇濋 / 鍙備笌鑰?----
 

@@ -135,6 +135,13 @@
     <string name="chat_send_failed_short">Send failed</string>
     <string name="chat_uploading_percent">Uploading %1$d%%</string>
     <string name="chat_share_to_app">Share to another app</string>
+    <string name="user_profile_unfriend">Unfriend</string>
+    <string name="user_profile_unfriend_confirm">Unfriend %1$s? The direct chat becomes read-only, history is kept.</string>
+    <string name="user_profile_block">Block</string>
+    <string name="user_profile_block_confirm">Block %1$s? They can no longer message you, and the existing direct chat becomes read-only.</string>
+    <string name="user_profile_unblock">Unblock</string>
+    <string name="user_profile_action_done">Done</string>
+    <string name="chat_action_failed_short">Action failed</string>
     <string name="chat_compress_images">Compress photos before sending</string>
     <string name="chat_compress_images_desc">Downscales large photos and re-encodes them as WebP to save data. Animated images are sent unchanged.</string>
     <string name="settings_developer">Developer Settings</string>

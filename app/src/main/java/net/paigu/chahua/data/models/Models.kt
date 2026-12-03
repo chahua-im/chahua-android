@@ -733,6 +733,24 @@ data class MembershipMessagePolicyDto(
     val canView: Boolean = true,
 )
 
+/**
+ * 与某个用户的关系壳（`GET /friends/{uid}`）。
+ *
+ * 资料页据此决定显示「解除好友 / 拉黑 / 解除拉黑」中的哪几个。
+ */
+@Serializable
+data class FriendRelationshipDto(
+    val peerUid: Int = 0,
+    val isFriend: Boolean = false,
+    val dmChatId: String? = null,
+    /** 我拉黑了对方。 */
+    val blocking: Boolean = false,
+    /** 对方拉黑了我。 */
+    val blockedBy: Boolean = false,
+    val canDm: Boolean = false,
+    val hasPendingOutgoingRequest: Boolean = false,
+)
+
 @Serializable
 data class UpdateGroupSpeakingModeBody(
     val speakingMode: String,

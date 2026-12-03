@@ -133,6 +133,13 @@
     <string name="chat_send_failed_short">发送失败</string>
     <string name="chat_uploading_percent">上传中 %1$d%%</string>
     <string name="chat_share_to_app">分享到其它应用</string>
+    <string name="user_profile_unfriend">解除好友</string>
+    <string name="user_profile_unfriend_confirm">解除与 %1$s 的好友关系？私聊会变为只读，历史消息保留。</string>
+    <string name="user_profile_block">拉黑</string>
+    <string name="user_profile_block_confirm">拉黑 %1$s？对方无法再给你发消息，已有的私聊会变为只读。</string>
+    <string name="user_profile_unblock">解除拉黑</string>
+    <string name="user_profile_action_done">已处理</string>
+    <string name="chat_action_failed_short">操作失败</string>
     <string name="chat_compress_images">发送前压缩图片</string>
     <string name="chat_compress_images_desc">大图会先缩小并转成 WebP 再上传，节省流量；动图保持原样。</string>
     <string name="settings_developer">开发者设置</string>
