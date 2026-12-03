@@ -704,4 +704,21 @@
     <string name="sticker_pick_pack">Add to pack</string>
     <string name="sticker_new_pack">New pack</string>
     <string name="chat_save_as_sticker">Save as sticker</string>
+
+    <!-- Stage 3 extra: in-app log and network log viewers -->
+    <string name="dev_app_logs">App logs</string>
+    <string name="dev_app_logs_desc">Recent in-memory logs, filterable by level and tag</string>
+    <string name="dev_network_logs">Network logs</string>
+    <string name="dev_network_logs_desc">API requests with redacted URLs, status and latency</string>
+    <string name="log_level_all">All</string>
+    <string name="log_search">Filter by tag or text</string>
+    <string name="log_copy">Copy logs</string>
+    <string name="log_clear">Clear logs</string>
+    <string name="log_clear_title">Clear these logs?</string>
+    <string name="log_clear_message">Only the in-memory copy is cleared; this cannot be undone.</string>
+    <string name="log_empty">No logs yet</string>
+    <string name="log_copied">Logs copied</string>
+    <string name="log_entries_count">%1$d of %2$d entries</string>
+    <string name="network_log_search">Filter by URL, method or error</string>
+    <string name="network_log_empty">No API requests recorded yet</string>
 </resources>

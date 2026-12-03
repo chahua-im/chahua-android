@@ -702,4 +702,21 @@
     <string name="sticker_pick_pack">添加到贴纸包</string>
     <string name="sticker_new_pack">新建贴纸包</string>
     <string name="chat_save_as_sticker">存为贴纸</string>
+
+    <!-- 阶段 3 增补：应用日志与网络日志查看器 -->
+    <string name="dev_app_logs">应用日志</string>
+    <string name="dev_app_logs_desc">最近的内存日志，可按等级与标签筛选</string>
+    <string name="dev_network_logs">网络日志</string>
+    <string name="dev_network_logs_desc">API 请求的方法、脱敏地址、状态与耗时</string>
+    <string name="log_level_all">全部</string>
+    <string name="log_search">按标签或内容筛选</string>
+    <string name="log_copy">复制日志</string>
+    <string name="log_clear">清空日志</string>
+    <string name="log_clear_title">清空这些日志？</string>
+    <string name="log_clear_message">只会清空内存中的副本，且无法恢复。</string>
+    <string name="log_empty">还没有日志</string>
+    <string name="log_copied">日志已复制</string>
+    <string name="log_entries_count">显示 %1$d / %2$d 条</string>
+    <string name="network_log_search">按地址、方法或错误筛选</string>
+    <string name="network_log_empty">还没有记录到 API 请求</string>
 </resources>

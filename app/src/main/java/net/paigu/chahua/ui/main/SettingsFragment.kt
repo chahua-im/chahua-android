@@ -158,6 +158,7 @@ class SettingsFragment : Fragment() {
     private val notificationSettingsViewModel: NotificationSettingsViewModel by viewModels()
     private val chatSettingsViewModel: ChatSettingsViewModel by viewModels()
     private val stickerDiscoveryViewModel: StickerDiscoveryViewModel by viewModels()
+    private val logViewerViewModel: LogViewerViewModel by viewModels()
 
     override fun onCreateView(
         inflater: android.view.LayoutInflater,
@@ -184,6 +185,7 @@ class SettingsFragment : Fragment() {
                             notificationSettingsViewModel = notificationSettingsViewModel,
                             chatSettingsViewModel = chatSettingsViewModel,
                             stickerDiscoveryViewModel = stickerDiscoveryViewModel,
+                            logViewerViewModel = logViewerViewModel,
                             onLoggedOut = {
                                 startActivity(
                                     Intent(requireContext(), AuthActivity::class.java).addFlags(
@@ -234,6 +236,8 @@ private enum class SettingsPage(val titleRes: Int) {
     PRESENCE(R.string.privacy_presence),
     READ_RECEIPTS(R.string.privacy_receipts_title),
     DEVELOPER(R.string.settings_developer),
+    APP_LOGS(R.string.dev_app_logs),
+    NETWORK_LOGS(R.string.dev_network_logs),
 }
 
 @Composable
@@ -245,6 +249,7 @@ private fun SettingsScreen(
     notificationSettingsViewModel: NotificationSettingsViewModel,
     chatSettingsViewModel: ChatSettingsViewModel,
     stickerDiscoveryViewModel: StickerDiscoveryViewModel,
+    logViewerViewModel: LogViewerViewModel,
     onLoggedOut: () -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -294,6 +299,8 @@ private fun SettingsScreen(
                 navigate(SettingsPage.STICKERS)
             }
             SettingsPage.STICKER_DISCOVERY -> navigate(SettingsPage.STICKERS)
+            SettingsPage.APP_LOGS,
+            SettingsPage.NETWORK_LOGS -> navigate(SettingsPage.DEVELOPER)
             SettingsPage.HOME -> Unit
         }
     }
@@ -499,6 +506,16 @@ private fun SettingsScreen(
                 viewModel.setDeveloperEnabled(false)
                 navigate(SettingsPage.HOME)
             },
+            onOpenAppLogs = { navigate(SettingsPage.APP_LOGS) },
+            onOpenNetworkLogs = { navigate(SettingsPage.NETWORK_LOGS) },
+        )
+        SettingsPage.APP_LOGS -> AppLogViewerScreen(
+            viewModel = logViewerViewModel,
+            onBack = { navigate(SettingsPage.DEVELOPER) },
+        )
+        SettingsPage.NETWORK_LOGS -> NetworkLogViewerScreen(
+            viewModel = logViewerViewModel,
+            onBack = { navigate(SettingsPage.DEVELOPER) },
         )
         }
     }

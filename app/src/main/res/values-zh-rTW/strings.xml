@@ -702,4 +702,21 @@
     <string name="sticker_pick_pack">加入貼圖包</string>
     <string name="sticker_new_pack">新增貼圖包</string>
     <string name="chat_save_as_sticker">存為貼圖</string>
+
+    <!-- 階段 3 增補：應用程式日誌與網路日誌檢視器 -->
+    <string name="dev_app_logs">應用程式日誌</string>
+    <string name="dev_app_logs_desc">最近的記憶體日誌，可按等級與標籤篩選</string>
+    <string name="dev_network_logs">網路日誌</string>
+    <string name="dev_network_logs_desc">API 請求的方法、去識別化位址、狀態與耗時</string>
+    <string name="log_level_all">全部</string>
+    <string name="log_search">依標籤或內容篩選</string>
+    <string name="log_copy">複製日誌</string>
+    <string name="log_clear">清除日誌</string>
+    <string name="log_clear_title">清除這些日誌？</string>
+    <string name="log_clear_message">只會清除記憶體中的副本，且無法復原。</string>
+    <string name="log_empty">還沒有日誌</string>
+    <string name="log_copied">日誌已複製</string>
+    <string name="log_entries_count">顯示 %1$d / %2$d 筆</string>
+    <string name="network_log_search">依位址、方法或錯誤篩選</string>
+    <string name="network_log_empty">還沒有記錄到 API 請求</string>
 </resources>

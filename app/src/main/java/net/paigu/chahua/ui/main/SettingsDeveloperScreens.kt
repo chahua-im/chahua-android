@@ -154,6 +154,8 @@ internal fun DeveloperScreen(
     settings: net.paigu.chahua.data.AppSettings,
     onBack: () -> Unit,
     onCloseDeveloper: () -> Unit,
+    onOpenAppLogs: () -> Unit = {},
+    onOpenNetworkLogs: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val pushDiagnostics by viewModel.pushDiagnostics.collectAsState()
@@ -323,6 +325,18 @@ internal fun DeveloperScreen(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                DeveloperLinkRow(
+                    title = stringResource(R.string.dev_app_logs),
+                    description = stringResource(R.string.dev_app_logs_desc),
+                    onClick = onOpenAppLogs,
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                DeveloperLinkRow(
+                    title = stringResource(R.string.dev_network_logs),
+                    description = stringResource(R.string.dev_network_logs_desc),
+                    onClick = onOpenNetworkLogs,
+                )
             }
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -577,6 +591,41 @@ private fun PushMethodDialog(
             }
         },
     )
+}
+
+/** 开发者菜单里的导航行（标题 + 说明 + 右侧箭头）。 */
+@Composable
+private fun DeveloperLinkRow(
+    title: String,
+    description: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 @Composable
