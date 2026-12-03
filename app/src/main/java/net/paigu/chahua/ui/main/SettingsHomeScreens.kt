@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -141,6 +142,12 @@ import java.text.BreakIterator
 import java.util.Locale
 import kotlinx.coroutines.flow.distinctUntilChanged
 
+/**
+ * 设置主页。
+ *
+ * 入口按「通用 / 聊天 / 其他」三个分区组织，每行带一行摘要说明它管什么；
+ * 「好友验证」已经收敛进隐私页，主页不再重复列出。
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HomeScreen(
@@ -152,7 +159,6 @@ internal fun HomeScreen(
     onOpenAppearance: () -> Unit,
     onOpenStickers: () -> Unit,
     onOpenNotifications: () -> Unit,
-    onOpenFriendVerification: () -> Unit,
     onOpenPrivacy: () -> Unit,
     onOpenAdvanced: () -> Unit,
     onOpenDeveloper: () -> Unit,
@@ -200,59 +206,64 @@ internal fun HomeScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-            Card(modifier = Modifier.fillMaxWidth()) {
+            SettingsSection(title = stringResource(R.string.settings_section_general)) {
                 SettingsEntryRow(
                     icon = Icons.Filled.Settings,
                     title = stringResource(R.string.settings_general),
+                    subtitle = stringResource(R.string.settings_general_summary),
                     onClick = onOpenGeneral,
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                SettingsEntryRow(
-                    icon = Icons.Filled.Forum,
-                    title = stringResource(R.string.settings_chat),
-                    onClick = onOpenChatSettings,
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                SettingsEntryRow(
-                    icon = Icons.Filled.Bookmark,
-                    title = stringResource(R.string.settings_saved_messages),
-                    onClick = onOpenSavedMessages,
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SettingsEntryRow(
                     icon = Icons.Filled.Palette,
                     title = stringResource(R.string.settings_appearance),
+                    subtitle = stringResource(R.string.settings_appearance_summary),
                     onClick = onOpenAppearance,
                 )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+            }
+
+            SettingsSection(title = stringResource(R.string.settings_section_chat)) {
                 SettingsEntryRow(
-                    icon = Icons.Filled.EmojiEmotions,
-                    title = stringResource(R.string.settings_emoji_stickers),
-                    onClick = onOpenStickers,
+                    icon = Icons.Filled.Forum,
+                    title = stringResource(R.string.settings_chat),
+                    subtitle = stringResource(R.string.settings_chat_summary),
+                    onClick = onOpenChatSettings,
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SettingsEntryRow(
                     icon = Icons.Filled.Notifications,
                     title = stringResource(R.string.settings_notifications),
+                    subtitle = stringResource(R.string.settings_notifications_summary),
                     onClick = onOpenNotifications,
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SettingsEntryRow(
-                    icon = Icons.Filled.PersonAdd,
-                    title = stringResource(R.string.settings_friend_verification),
-                    onClick = onOpenFriendVerification,
+                    icon = Icons.Filled.EmojiEmotions,
+                    title = stringResource(R.string.settings_emoji_stickers),
+                    subtitle = stringResource(R.string.settings_emoji_stickers_summary),
+                    onClick = onOpenStickers,
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SettingsEntryRow(
+                    icon = Icons.Filled.Bookmark,
+                    title = stringResource(R.string.settings_saved_messages),
+                    subtitle = stringResource(R.string.settings_saved_messages_summary),
+                    onClick = onOpenSavedMessages,
+                )
+            }
+
+            SettingsSection(title = stringResource(R.string.settings_section_other)) {
+                SettingsEntryRow(
                     icon = Icons.Filled.Lock,
                     title = stringResource(R.string.settings_privacy),
+                    subtitle = stringResource(R.string.settings_privacy_summary),
                     onClick = onOpenPrivacy,
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SettingsEntryRow(
                     icon = Icons.Filled.Tune,
                     title = stringResource(R.string.settings_advanced),
+                    subtitle = stringResource(R.string.settings_advanced_summary),
                     onClick = onOpenAdvanced,
                 )
                 if (developerEnabled) {
@@ -260,6 +271,7 @@ internal fun HomeScreen(
                     SettingsEntryRow(
                         icon = Icons.Filled.Code,
                         title = stringResource(R.string.settings_developer),
+                        subtitle = stringResource(R.string.settings_developer_summary),
                         onClick = onOpenDeveloper,
                     )
                 }
@@ -311,6 +323,25 @@ internal fun HomeScreen(
                 Text(stringResource(R.string.settings_logout))
             }
         }
+    }
+}
+
+/** 设置分区：一个分区标题 + 一张承载若干入口行的卡片。 */
+@Composable
+internal fun SettingsSection(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Spacer(modifier = Modifier.height(16.dp))
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+    )
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(content = content)
     }
 }
 

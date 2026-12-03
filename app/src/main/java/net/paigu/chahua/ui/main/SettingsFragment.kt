@@ -97,6 +97,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -313,6 +314,11 @@ private fun SettingsScreen(
         onBack = ::navigateBack,
     )
 
+    // 每个设置子页面的滚动位置按页面名保存：返回上一页时恢复原来的滚动位置，
+    // 而不是重新从顶部开始。页面参数（贴纸包、通知分类）不参与 key，
+    // 因为进入这些页面必然经过它们的上级页面，不会出现同名页面互相覆盖。
+    val pageStateHolder = rememberSaveableStateHolder()
+
     AnimatedContent(
         targetState = page,
         modifier = Modifier.fillMaxSize(),
@@ -323,6 +329,7 @@ private fun SettingsScreen(
         },
         label = "settingsPage",
     ) { targetPage ->
+        pageStateHolder.SaveableStateProvider(targetPage.name) {
         when (targetPage) {
         SettingsPage.HOME -> HomeScreen(
             sessionState = sessionState,
@@ -333,7 +340,6 @@ private fun SettingsScreen(
             onOpenAppearance = { navigate(SettingsPage.APPEARANCE) },
             onOpenStickers = { navigate(SettingsPage.STICKERS) },
             onOpenNotifications = { navigate(SettingsPage.NOTIFICATIONS) },
-            onOpenFriendVerification = { navigate(SettingsPage.FRIEND_VERIFICATION) },
             onOpenPrivacy = { navigate(SettingsPage.PRIVACY) },
             onOpenAdvanced = { navigate(SettingsPage.ADVANCED) },
             onOpenDeveloper = { navigate(SettingsPage.DEVELOPER) },
@@ -520,6 +526,7 @@ private fun SettingsScreen(
             viewModel = logViewerViewModel,
             onBack = { navigate(SettingsPage.DEVELOPER) },
         )
+        }
         }
     }
 }
