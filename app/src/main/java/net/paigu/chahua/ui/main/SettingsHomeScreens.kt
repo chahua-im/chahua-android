@@ -61,6 +61,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
@@ -147,6 +148,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
  *
  * 入口按「通用 / 聊天 / 其他」三个分区组织，每行带一行摘要说明它管什么；
  * 「好友验证」已经收敛进隐私页，主页不再重复列出。
+ * 顶部账号卡片可点击，打开「账号切换」底部弹窗。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -163,6 +165,7 @@ internal fun HomeScreen(
     onOpenAdvanced: () -> Unit,
     onOpenDeveloper: () -> Unit,
     onRevealDeveloper: () -> Unit,
+    onAccountClick: () -> Unit,
     onLogout: () -> Unit,
 ) {
     var versionClicks by rememberSaveable { mutableIntStateOf(0) }
@@ -178,7 +181,12 @@ internal fun HomeScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
         ) {
-            Card(modifier = Modifier.fillMaxWidth()) {
+            val accounts = sessionState.accounts
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onAccountClick),
+            ) {
                 Row(
                     modifier = Modifier.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -189,12 +197,14 @@ internal fun HomeScreen(
                         size = 56.dp,
                     )
                     Spacer(modifier = Modifier.width(16.dp))
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = sessionState.me?.username
                                 ?: stringResource(R.string.settings_not_logged_in),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = sessionState.me?.let { stringResource(R.string.settings_uid, it.uid) }
@@ -202,7 +212,19 @@ internal fun HomeScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (accounts.size > 1) {
+                            Text(
+                                text = stringResource(R.string.accounts_count_hint, accounts.size),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
+                    Icon(
+                        imageVector = Icons.Filled.SwapHoriz,
+                        contentDescription = stringResource(R.string.accounts_title),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
