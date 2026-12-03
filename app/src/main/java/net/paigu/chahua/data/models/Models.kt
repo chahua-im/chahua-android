@@ -168,6 +168,24 @@ data class ListThreadsResponse(
     val nextCursor: String? = null,
 )
 
+/**
+ * 群内话题列表的响应：`threads` 是话题的根消息（不是 [ThreadDto]）。
+ *
+ * 群内列表只按根消息 ID 排序，不带 `lastReply` / `unreadCount`。
+ */
+@Serializable
+data class ListChatThreadsResponse(
+    val threads: List<MessageDto> = emptyList(),
+    val nextCursor: String? = null,
+)
+
+/** 话题参与者（作者集合，不是订阅者）。 */
+@Serializable
+data class ListThreadParticipantsResponse(
+    val participants: List<UserDto> = emptyList(),
+    val nextCursor: Int? = null,
+)
+
 /** 消息，对应 MessageResponse。 */
 @Serializable
 data class MessageDto(
@@ -679,6 +697,77 @@ data class GroupInfoDto(
     val kind: String = "group",
     /** DM 会话中的对端用户；普通群聊为 null。 */
     val peer: MemberSummaryDto? = null,
+    /** 群级发言权限：unrestricted / threadsOnly / repliesOnly / readOnly。 */
+    val speakingMode: String = SPEAKING_UNRESTRICTED,
+    /** 本人的个人发言限制；非成员为 null。 */
+    val mySpeakingMode: String? = null,
+    /** 群级与个人限制取更严格者；管理员恒为 unrestricted；非成员为 null。 */
+    val effectiveSpeakingMode: String? = null,
+    /** 成员变动消息的可见范围与本人是否能看。 */
+    val membershipMessagePolicy: MembershipMessagePolicyDto? = null,
+) {
+    /** 能否管理本群（改资料、发言权限、成员）。 */
+    val canManage: Boolean get() = myRole == ROLE_ADMIN
+
+    val isDm: Boolean get() = kind == "dm"
+}
+
+/** 群发言权限的四档取值，顺序即严格程度（越靠后越严格）。 */
+object SpeakingMode {
+    const val UNRESTRICTED = "unrestricted"
+    const val THREADS_ONLY = "threadsOnly"
+    const val REPLIES_ONLY = "repliesOnly"
+    const val READ_ONLY = "readOnly"
+
+    val all = listOf(UNRESTRICTED, THREADS_ONLY, REPLIES_ONLY, READ_ONLY)
+}
+
+const val SPEAKING_UNRESTRICTED = SpeakingMode.UNRESTRICTED
+const val ROLE_ADMIN = "admin"
+const val ROLE_MEMBER = "member"
+
+/** 成员变动消息可见范围：members / admins / nobody。 */
+@Serializable
+data class MembershipMessagePolicyDto(
+    val visibility: String = "members",
+    val canView: Boolean = true,
+)
+
+@Serializable
+data class UpdateGroupSpeakingModeBody(
+    val speakingMode: String,
+)
+
+@Serializable
+data class GroupSpeakingModeResponseDto(
+    val chatId: String,
+    val speakingMode: String = SPEAKING_UNRESTRICTED,
+)
+
+@Serializable
+data class UpdateMemberSpeakingModeBody(
+    val speakingMode: String,
+)
+
+@Serializable
+data class MemberSpeakingModeResponseDto(
+    val chatId: String,
+    val uid: Int,
+    val role: String? = null,
+    val speakingMode: String = SPEAKING_UNRESTRICTED,
+    val groupSpeakingMode: String = SPEAKING_UNRESTRICTED,
+    val effectiveSpeakingMode: String = SPEAKING_UNRESTRICTED,
+)
+
+@Serializable
+data class UpdateMemberRoleBody(
+    val role: String,
+)
+
+@Serializable
+data class AddMemberBody(
+    val uid: Int,
+    val role: String? = null,
 )
 
 @Serializable
@@ -699,7 +788,11 @@ data class MemberDto(
     val role: String? = null,
     val joinedAt: String? = null,
     val gender: Int = 0,
-)
+    /** 个人发言限制；管理员恒为 unrestricted。 */
+    val speakingMode: String = SPEAKING_UNRESTRICTED,
+) {
+    val isAdmin: Boolean get() = role == ROLE_ADMIN
+}
 
 @Serializable
 data class ListMembersResponse(
@@ -892,6 +985,10 @@ data class UpdateGroupBody(
     val name: String? = null,
     val description: String? = null,
     val avatarImageId: String? = null,
+    /** 群可见性（public / private）；DM 不适用。 */
+    val visibility: String? = null,
+    /** 成员变动消息可见范围：members / admins / nobody。 */
+    val membershipMessageVisibility: String? = null,
 )
 
 @Serializable
