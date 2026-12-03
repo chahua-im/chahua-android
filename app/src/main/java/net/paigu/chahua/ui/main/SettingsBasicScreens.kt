@@ -481,6 +481,7 @@ internal fun LanguageScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
         ) {
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -546,6 +547,7 @@ internal fun CacheScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
         ) {
             Card(modifier = Modifier.fillMaxWidth()) {
