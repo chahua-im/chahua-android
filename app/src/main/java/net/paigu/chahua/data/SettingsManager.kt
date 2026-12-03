@@ -130,6 +130,12 @@ data class AppSettings(
     val pushMethod: String = PushMethodOption.AUTO.key,
     /** 语音消息播放倍速（1.0 / 1.5 / 2.0），跨会话记忆。 */
     val voicePlaybackSpeed: Float = 1f,
+    /**
+     * 高级设置：出错时把一份脱敏诊断写入应用日志。
+     *
+     * 诊断内容会出现在开发者菜单的日志查看器里，方便用户复制给开发者排查。
+     */
+    val showDiagnosticsOnError: Boolean = false,
 ) {
     /** 快捷表情条：设置里钉住的优先，其余取最近用过的，最多 [MAX_PINNED_REACTIONS] 个。 */
     fun quickReactionEmojis(): List<String> =
@@ -174,6 +180,7 @@ class SettingsManager(context: Context) {
         val LOG_LEVEL = stringPreferencesKey("log_level")
         val PUSH_METHOD = stringPreferencesKey("push_method")
         val VOICE_PLAYBACK_SPEED = stringPreferencesKey("voice_playback_speed")
+        val SHOW_DIAGNOSTICS_ON_ERROR = booleanPreferencesKey("show_diagnostics_on_error")
     }
 
     private companion object {
@@ -218,6 +225,7 @@ class SettingsManager(context: Context) {
             logLevel = p[Keys.LOG_LEVEL] ?: LogLevelOption.INFO.key,
             pushMethod = p[Keys.PUSH_METHOD] ?: PushMethodOption.AUTO.key,
             voicePlaybackSpeed = normalizeVoiceSpeed(p[Keys.VOICE_PLAYBACK_SPEED]),
+            showDiagnosticsOnError = p[Keys.SHOW_DIAGNOSTICS_ON_ERROR] ?: false,
         )
     }
 
@@ -400,6 +408,11 @@ class SettingsManager(context: Context) {
         val normalized = normalizeVoiceSpeed(speed.toString())
         prefs.edit { it[Keys.VOICE_PLAYBACK_SPEED] = normalized.toString() }
         snapshot = snapshot.copy(voicePlaybackSpeed = normalized)
+    }
+
+    suspend fun setShowDiagnosticsOnError(enabled: Boolean) {
+        prefs.edit { it[Keys.SHOW_DIAGNOSTICS_ON_ERROR] = enabled }
+        snapshot = snapshot.copy(showDiagnosticsOnError = enabled)
     }
 
     private fun normalizePinnedReactions(reactions: List<String>?): List<String> =

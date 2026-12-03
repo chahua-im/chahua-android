@@ -20,6 +20,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
@@ -54,8 +55,11 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Palette
@@ -65,6 +69,8 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -85,6 +91,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -100,7 +107,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
@@ -153,11 +162,37 @@ internal fun StickerPacksScreen(
     onPinnedReactionsChange: (List<String>) -> Unit,
     onBack: () -> Unit,
     onOpenPack: (String) -> Unit,
+    onOpenDiscovery: () -> Unit,
 ) {
     val packsState by stickersViewModel.packsState.collectAsState()
     val precacheState by stickersViewModel.precacheState.collectAsState()
     val context = LocalContext.current
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    var draggingId by remember { mutableStateOf<String?>(null) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+
+    // 拖拽结束后按「被拖行中心点最近的行」决定目标位置；只对可见范围内生效。
+    fun finishDrag(packId: String) {
+        val info = listState.layoutInfo
+        val dragged = info.visibleItemsInfo.firstOrNull { it.key == packId }
+        val packIds = packsState.packs.mapTo(HashSet()) { it.id }
+        draggingId = null
+        dragOffset = 0f
+        if (dragged == null) return
+        val center = dragged.offset + dragged.size / 2f + dragOffset
+        val target = info.visibleItemsInfo
+            .filter { it.key is String && it.key in packIds }
+            .minByOrNull { kotlin.math.abs(it.offset + it.size / 2f - center) }
+            ?: return
+        val from = packsState.packs.indexOfFirst { it.id == packId }
+        val to = packsState.packs.indexOfFirst { it.id == target.key }
+        if (from >= 0 && to >= 0 && from != to) {
+            stickersViewModel.reorderPack(from, to) { err ->
+                Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     LaunchedEffect(Unit) { stickersViewModel.loadPacks() }
     LaunchedEffect(packsState.error) {
@@ -192,6 +227,7 @@ internal fun StickerPacksScreen(
     ) { padding ->
         // 上方的设置卡片与下方表情包列表放在同一个 LazyColumn 中，一起滚动。
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
@@ -207,6 +243,39 @@ internal fun StickerPacksScreen(
                     state = precacheState,
                     onPrecache = { stickersViewModel.precacheStickers() },
                 )
+            }
+            item(key = "sticker_discovery") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenDiscovery)
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Filled.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = stringResource(R.string.sticker_discovery_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
             when {
                 packsState.loading && packsState.packs.isEmpty() -> {
@@ -257,14 +326,33 @@ internal fun StickerPacksScreen(
                 }
                 else -> {
                     items(packsState.packs, key = { it.id }) { pack ->
+                        val dragging = draggingId == pack.id
                         StickerPackRow(
                             pack = pack,
                             owned = pack.id in packsState.ownedIds,
                             onClick = { onOpenPack(pack.id) },
-                            onMoveTop = {
-                                stickersViewModel.movePackToTop(pack.id) { err ->
-                                    Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
-                                }
+                            dragging = dragging,
+                            modifier = Modifier
+                                .zIndex(if (dragging) 1f else 0f)
+                                .graphicsLayer {
+                                    translationY = if (dragging) dragOffset else 0f
+                                },
+                            dragHandleModifier = Modifier.pointerInput(pack.id) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        draggingId = pack.id
+                                        dragOffset = 0f
+                                    },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        dragOffset += amount.y
+                                    },
+                                    onDragEnd = { finishDrag(pack.id) },
+                                    onDragCancel = {
+                                        draggingId = null
+                                        dragOffset = 0f
+                                    },
+                                )
                             },
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
@@ -434,10 +522,12 @@ private fun StickerPackRow(
     pack: StickerPackSummaryDto,
     owned: Boolean,
     onClick: () -> Unit,
-    onMoveTop: () -> Unit,
+    dragging: Boolean,
+    modifier: Modifier = Modifier,
+    dragHandleModifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -484,13 +574,16 @@ private fun StickerPackRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        IconButton(onClick = onMoveTop) {
-            Icon(
-                imageVector = Icons.Filled.ArrowUpward,
-                contentDescription = stringResource(R.string.settings_pack_move_top),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        Icon(
+            imageVector = Icons.Filled.DragHandle,
+            contentDescription = stringResource(R.string.settings_pack_reorder),
+            tint = if (dragging) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = dragHandleModifier.padding(horizontal = 8.dp),
+        )
         Icon(
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
@@ -547,6 +640,9 @@ internal fun StickerPackDetailScreen(
     val context = LocalContext.current
     var showUnfavoriteConfirm by rememberSaveable { mutableStateOf(false) }
     var showAddSticker by rememberSaveable { mutableStateOf(false) }
+    var showEdit by rememberSaveable { mutableStateOf(false) }
+    var confirmVisibility by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(packId) { stickersViewModel.loadDetail(packId) }
     LaunchedEffect(detailState.error) {
@@ -578,6 +674,51 @@ internal fun StickerPackDetailScreen(
                 },
                 actions = {
                     if (detail != null && owned) {
+                        var menuOpen by remember { mutableStateOf(false) }
+                        IconButton(onClick = { menuOpen = true }, enabled = !detailState.working) {
+                            Icon(
+                                Icons.Filled.MoreVert,
+                                contentDescription = stringResource(R.string.settings_pack_manage),
+                            )
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.settings_pack_edit_info)) },
+                                onClick = {
+                                    menuOpen = false
+                                    showEdit = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        stringResource(
+                                            if (detail.visibility == "private") {
+                                                R.string.settings_pack_make_public
+                                            } else {
+                                                R.string.settings_pack_make_private
+                                            },
+                                        ),
+                                    )
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    confirmVisibility = if (detail.visibility == "private") "public" else "private"
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        stringResource(R.string.settings_pack_delete),
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    confirmDelete = true
+                                },
+                            )
+                        }
                         IconButton(
                             onClick = { showAddSticker = true },
                             enabled = !detailState.uploading,
@@ -679,6 +820,114 @@ internal fun StickerPackDetailScreen(
         )
     }
 
+    if (showEdit && detail != null) {
+        EditStickerPackDialog(
+            initialName = detail.name,
+            initialDescription = detail.description.orEmpty(),
+            saving = detailState.working,
+            onDismiss = { showEdit = false },
+            onSave = { name, description ->
+                stickersViewModel.updatePack(
+                    packId = packId,
+                    name = name,
+                    description = description,
+                    visibility = null,
+                    onDone = { showEdit = false },
+                    onError = { err -> Toast.makeText(context, err, Toast.LENGTH_SHORT).show() },
+                )
+            },
+        )
+    }
+
+    confirmVisibility?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmVisibility = null },
+            title = {
+                Text(
+                    stringResource(
+                        if (target == "private") {
+                            R.string.settings_pack_make_private_title
+                        } else {
+                            R.string.settings_pack_make_public_title
+                        },
+                    ),
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(
+                        if (target == "private") {
+                            R.string.settings_pack_private_warning
+                        } else {
+                            R.string.settings_pack_public_warning
+                        },
+                    ),
+                    color = if (target == "private") {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmVisibility = null
+                        stickersViewModel.updatePack(
+                            packId = packId,
+                            name = null,
+                            description = null,
+                            visibility = target,
+                            onError = { err -> Toast.makeText(context, err, Toast.LENGTH_SHORT).show() },
+                        )
+                    },
+                ) {
+                    Text(stringResource(R.string.settings_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmVisibility = null }) {
+                    Text(stringResource(R.string.settings_cancel))
+                }
+            },
+        )
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(stringResource(R.string.settings_pack_delete_title)) },
+            text = {
+                Text(
+                    text = stringResource(R.string.settings_pack_delete_warning),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDelete = false
+                        stickersViewModel.deletePack(
+                            packId = packId,
+                            onDone = onBack,
+                            onError = { err -> Toast.makeText(context, err, Toast.LENGTH_SHORT).show() },
+                        )
+                    },
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_pack_delete),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) {
+                    Text(stringResource(R.string.settings_cancel))
+                }
+            },
+        )
+    }
+
     if (showAddSticker) {
         AddStickerDialog(
             uploading = detailState.uploading,
@@ -691,6 +940,62 @@ internal fun StickerPackDetailScreen(
             },
         )
     }
+}
+
+/** 编辑贴纸包名称与简介（可见性单独走二次确认）。 */
+@Composable
+private fun EditStickerPackDialog(
+    initialName: String,
+    initialDescription: String,
+    saving: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (String, String?) -> Unit,
+) {
+    var name by remember { mutableStateOf(initialName) }
+    var description by remember { mutableStateOf(initialDescription) }
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text(stringResource(R.string.settings_pack_edit_info)) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(64) },
+                    label = { Text(stringResource(R.string.settings_pack_name)) },
+                    singleLine = true,
+                    enabled = !saving,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it.take(255) },
+                    label = { Text(stringResource(R.string.sticker_pack_description)) },
+                    enabled = !saving,
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(name.trim(), description.trim().takeIf { it.isNotBlank() }) },
+                enabled = name.isNotBlank() && !saving,
+            ) {
+                if (saving) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Text(stringResource(R.string.settings_save_short))
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !saving) {
+                Text(stringResource(R.string.settings_cancel))
+            }
+        },
+    )
 }
 
 @Composable

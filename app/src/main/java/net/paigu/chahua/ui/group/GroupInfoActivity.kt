@@ -93,6 +93,7 @@ import net.paigu.chahua.ui.common.AuthAsyncImage
 import net.paigu.chahua.ui.common.UserAvatar
 import net.paigu.chahua.ui.common.UserProfileDialog
 import net.paigu.chahua.ui.common.formatListTime
+import net.paigu.chahua.ui.main.ChatMuteDialog
 import net.paigu.chahua.ui.common.messagePreviewText
 import net.paigu.chahua.ui.media.MediaViewerActivity
 import net.paigu.chahua.ui.theme.ChahuaTheme
@@ -211,6 +212,7 @@ private fun GroupInfoScreen(
     var profileUser by remember { mutableStateOf<UserDto?>(null) }
     var showLeaveConfirm by remember { mutableStateOf(false) }
     var muting by remember { mutableStateOf(false) }
+    var showMuteDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.error, state.searchError) {
         (state.error ?: state.searchError)?.let {
@@ -302,10 +304,7 @@ private fun GroupInfoScreen(
                     onOpenMembers = { mode = GroupInfoMode.MEMBERS },
                     onOpenInvites = { mode = GroupInfoMode.INVITES },
                     onToggleMute = {
-                        if (!muting) {
-                            muting = true
-                            viewModel.toggleMute { muting = false }
-                        }
+                        if (!muting) showMuteDialog = true
                     },
                     onLeaveClick = { showLeaveConfirm = true },
                     onOpenMedia = onOpenMedia,
@@ -369,6 +368,22 @@ private fun GroupInfoScreen(
                     Text(stringResource(R.string.settings_cancel))
                 }
             },
+        )
+    }
+
+    if (showMuteDialog) {
+        ChatMuteDialog(
+            mutedUntil = state.info?.mutedUntil,
+            muteOverride = state.info?.muteOverride,
+            busy = muting,
+            onSelect = { mode, duration ->
+                showMuteDialog = false
+                if (!muting) {
+                    muting = true
+                    viewModel.setNotificationMode(mode, duration) { muting = false }
+                }
+            },
+            onDismiss = { showMuteDialog = false },
         )
     }
 

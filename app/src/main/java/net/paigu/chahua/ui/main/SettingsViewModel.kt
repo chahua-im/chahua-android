@@ -93,6 +93,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             runCatching {
                 AppGraph.session.setServerUrl(url)
                 // 换后端：旧服务器的同步游标与缓存消息都不可复用。
+                runCatching { AppGraph.messageCache.clearAll() }
                 AppGraph.messageSync.reset(clearPersisted = true)
                 AppGraph.conversationWatches.reset()
                 AppGraph.store.clear()
@@ -255,6 +256,16 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { AppGraph.settings.setLogLevel(key) }
     }
 
+    /** 高级设置：出错时是否把脱敏诊断写入应用日志。 */
+    fun setShowDiagnosticsOnError(enabled: Boolean) {
+        viewModelScope.launch { AppGraph.settings.setShowDiagnosticsOnError(enabled) }
+    }
+
+    /** 生成一份可复制的脱敏诊断（不包含任何凭据或消息内容）。 */
+    fun diagnosticsReport(): String = net.paigu.chahua.data.Diagnostics.format(
+        net.paigu.chahua.data.Diagnostics.collect(),
+    )
+
     /** 切换推送方式：立即对齐服务端订阅（仅 WebSocket 会退订 FCM）。 */
     fun setPushMethod(key: String) {
         viewModelScope.launch {
@@ -320,6 +331,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             runCatching { AppGraph.session.removeServerUrl(url) }
                 .onSuccess {
                     if (wasActive) {
+                        runCatching { AppGraph.messageCache.clearAll() }
                         AppGraph.messageSync.reset(clearPersisted = true)
                         AppGraph.conversationWatches.reset()
                         AppGraph.store.clear()
@@ -398,6 +410,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 // 视频缓存的索引在 databases/ 下：必须逐个删除资源（索引+分片一起清），
                 // 再删缓存目录，最后重开，否则会留下"索引说已缓存、文件没了"的脏条目。
                 VideoCache.clearAll()
+                AppGraph.messageCache.clearAll()
                 AppGraph.imageLoader.diskCache?.clear()
                 AppGraph.imageLoader.memoryCache?.clear()
                 VideoThumbnail.clearMemory()
@@ -423,6 +436,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             AppGraph.stopMessaging(getApplication())
             // 先退订推送再清会话（退订请求需要当前登录态），失败不影响退出。
             runCatching { AppGraph.pushRegistration.unregister() }
+            val cacheAccount = AppGraph.messageCacheAccount()
+            runCatching { AppGraph.messageCache.clearAccount(cacheAccount) }
             AppGraph.messageSync.reset(clearPersisted = true)
             AppGraph.conversationWatches.reset()
             AppGraph.session.clear()

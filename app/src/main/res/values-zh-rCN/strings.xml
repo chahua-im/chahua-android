@@ -577,4 +577,146 @@
     <string name="chat_jump_mentions">跳到下一条 @ 提及</string>
     <string name="chat_jump_reactions">跳到下一条有表态的消息</string>
     <string name="voice_bar_title">语音消息</string>
+
+    <!-- 阶段 3：隐私 / 通知 / 聊天偏好 / 高级 / 贴纸 -->
+    <string name="settings_privacy">隐私</string>
+    <string name="privacy_blocked_users">已拉黑</string>
+    <string name="privacy_blocked_count">%1$d 人</string>
+    <string name="privacy_none">无</string>
+    <string name="privacy_load_failed">加载失败</string>
+    <string name="privacy_blocks_load_failed">拉黑列表加载失败</string>
+    <string name="privacy_presence">在线状态</string>
+    <string name="privacy_presence_everyone">所有人</string>
+    <string name="privacy_presence_friends">仅好友</string>
+    <string name="privacy_presence_nobody">没有人</string>
+    <string name="privacy_presence_note">这条规则对双方同时生效：不在你可见范围内的人，你也看不到对方的在线状态。</string>
+    <string name="privacy_receipts_title">已读回执</string>
+    <string name="privacy_receipts_on">开启</string>
+    <string name="privacy_receipts_off">关闭</string>
+    <string name="privacy_receipts_note">已读回执只作用于私聊。关闭后，你也看不到对方的已读状态。</string>
+    <string name="privacy_exception_count">%1$d 条例外</string>
+    <string name="privacy_unblock">解除</string>
+    <string name="privacy_unblocked">已解除拉黑</string>
+    <string name="privacy_save_failed">保存失败：%1$s</string>
+    <string name="privacy_exceptions_title">例外</string>
+    <string name="privacy_exceptions_add">添加例外</string>
+    <string name="privacy_exceptions_search">搜索好友</string>
+    <string name="privacy_exceptions_share">对该好友分享</string>
+    <string name="privacy_exceptions_hide">对该好友隐藏</string>
+    <string name="privacy_exceptions_remove">删除例外</string>
+    <string name="privacy_exceptions_empty">还没有例外</string>
+    <string name="privacy_exceptions_added">已添加</string>
+    <string name="privacy_exceptions_no_friends">没有匹配的好友</string>
+    <string name="privacy_exceptions_load_failed">例外列表加载失败</string>
+    <string name="privacy_exceptions_friends_load_failed">好友列表加载失败</string>
+    <string name="privacy_exceptions_clear">清空全部例外</string>
+    <string name="privacy_exceptions_clear_title">清空全部例外？</string>
+    <string name="privacy_exceptions_clear_message">所有人都会重新跟随全局设置。</string>
+    <string name="privacy_exceptions_edit_hint">选择对这个好友的处理方式。</string>
+
+    <!-- 阶段 3：通知分类、例外与单会话静音模式 -->
+    <string name="notification_chat_section">聊天通知</string>
+    <string name="notification_category_direct">私聊</string>
+    <string name="notification_category_group">群聊</string>
+    <string name="notification_category_default">默认接收通知</string>
+    <string name="notification_always_on">已开启</string>
+    <string name="notification_always_off">已关闭</string>
+    <string name="notification_exception_count">%1$d 条例外</string>
+    <string name="notification_exceptions_title">例外（%1$d）</string>
+    <string name="notification_exceptions_add">添加例外</string>
+    <string name="notification_exceptions_empty">这个分类还没有例外</string>
+    <string name="notification_exceptions_load_failed">例外列表加载失败</string>
+    <string name="notification_exceptions_clear">清空全部例外</string>
+    <string name="notification_exceptions_clear_title">清空全部例外？</string>
+    <string name="notification_exceptions_clear_message">这个分类下的所有会话都会重新跟随账号默认值。</string>
+    <string name="notification_remove_exception">恢复默认</string>
+    <string name="notification_load_more">加载更多</string>
+    <string name="notification_exceptions_picker_empty">没有可添加的会话</string>
+    <string name="notification_muted">已静音</string>
+    <string name="notification_unmuted">通知开启</string>
+    <string name="notification_archived">已归档</string>
+    <string name="notification_chat_settings">聊天通知</string>
+    <string name="notification_mode_inherit">跟随账号默认值</string>
+    <string name="notification_mode_always_unmuted">始终通知</string>
+    <string name="notification_mode_always_muted">始终静音</string>
+    <string name="notification_mute_1h">静音 1 小时</string>
+    <string name="notification_mute_8h">静音 8 小时</string>
+    <string name="notification_mute_1d">静音 1 天</string>
+    <string name="notification_mute_7d">静音 7 天</string>
+    <string name="notification_save_failed">保存失败：%1$s</string>
+
+    <!-- 阶段 3：账号级聊天偏好 -->
+    <string name="settings_chat">聊天</string>
+    <string name="chat_settings_unread_mode">未读数按消息条数计算</string>
+    <string name="chat_settings_unread_mode_desc">关闭时标签页和角标按未读会话数统计（默认）；开启后按未读消息条数统计。</string>
+    <string name="chat_settings_membership_messages">显示成员进出群消息</string>
+    <string name="chat_settings_membership_messages_desc">关闭后群里不再显示「xxx 加入/退出群聊」这类系统消息。</string>
+    <string name="chat_settings_synced_note">这两项偏好保存在服务端，多设备之间自动同步。</string>
+    <string name="chat_settings_load_failed">聊天偏好加载失败</string>
+
+    <!-- 阶段 3：高级设置与诊断 -->
+    <string name="settings_advanced">高级</string>
+    <string name="advanced_show_diagnostics">出错时记录诊断信息</string>
+    <string name="advanced_show_diagnostics_desc">请求失败时把一份脱敏诊断写入应用日志，可在开发者菜单的日志查看器里复制。</string>
+    <string name="advanced_copy_diagnostics">复制诊断信息</string>
+    <string name="advanced_copy_diagnostics_desc">版本、设备、服务器地址、连接与推送状态；不含凭据和消息内容。</string>
+    <string name="advanced_diagnostics_note">诊断不会包含 JWT、推送令牌、消息文本或联系人。</string>
+    <string name="advanced_copied">诊断信息已复制</string>
+
+    <!-- 阶段 3：贴纸发现、贴纸包管理与从消息存为贴纸 -->
+    <string name="settings_save_short">保存</string>
+    <string name="settings_pack_reorder">长按拖动排序</string>
+    <string name="settings_pack_manage">管理贴纸包</string>
+    <string name="settings_pack_edit_info">修改名称与简介</string>
+    <string name="settings_pack_make_public">改为公开</string>
+    <string name="settings_pack_make_private">改为私有</string>
+    <string name="settings_pack_make_public_title">改为公开贴纸包？</string>
+    <string name="settings_pack_make_private_title">改为私有贴纸包？</string>
+    <string name="settings_pack_public_warning">公开贴纸包会出现在贴纸发现页，任何人都可以订阅。</string>
+    <string name="settings_pack_private_warning">私有贴纸包会从发现页消失。已订阅的人仍保留，但新用户无法找到。</string>
+    <string name="settings_pack_delete">删除贴纸包</string>
+    <string name="settings_pack_delete_title">删除这个贴纸包？</string>
+    <string name="settings_pack_delete_warning">贴纸包及其中所有贴纸会从每位订阅者的列表里移除，且无法恢复。</string>
+
+    <string name="sticker_discovery_title">发现贴纸包</string>
+    <string name="sticker_discovery_search">搜索贴纸包</string>
+    <string name="sticker_discovery_trending">热门</string>
+    <string name="sticker_discovery_popular">最多订阅</string>
+    <string name="sticker_discovery_subscribe">订阅</string>
+    <string name="sticker_discovery_subscribed">已订阅</string>
+    <string name="sticker_discovery_subscribe_failed">订阅失败</string>
+    <string name="sticker_discovery_load_failed">贴纸包加载失败</string>
+    <string name="sticker_discovery_empty">没有匹配的贴纸包</string>
+    <string name="sticker_discovery_no_packs">还没有公开贴纸包</string>
+    <string name="sticker_create_pack">新建贴纸包</string>
+    <string name="sticker_create_failed">创建失败：%1$s</string>
+    <string name="sticker_pack_description">简介（可选）</string>
+    <string name="sticker_pack_visibility">谁可以找到这个贴纸包</string>
+    <string name="sticker_pack_public">公开</string>
+    <string name="sticker_pack_private">私有</string>
+    <string name="sticker_count">%1$d 张贴纸</string>
+    <string name="sticker_recent_subscribers">近期 %1$d 人订阅</string>
+    <string name="sticker_subscribers">%1$d 人订阅</string>
+    <string name="sticker_load_more">加载更多</string>
+    <string name="sticker_needs_realtime">从消息存为贴纸需要实时连接，请稍后重试。</string>
+    <string name="sticker_pick_pack">添加到贴纸包</string>
+    <string name="sticker_new_pack">新建贴纸包</string>
+    <string name="chat_save_as_sticker">存为贴纸</string>
+
+    <!-- 阶段 3 增补：应用日志与网络日志查看器 -->
+    <string name="dev_app_logs">应用日志</string>
+    <string name="dev_app_logs_desc">最近的内存日志，可按等级与标签筛选</string>
+    <string name="dev_network_logs">网络日志</string>
+    <string name="dev_network_logs_desc">API 请求的方法、脱敏地址、状态与耗时</string>
+    <string name="log_level_all">全部</string>
+    <string name="log_search">按标签或内容筛选</string>
+    <string name="log_copy">复制日志</string>
+    <string name="log_clear">清空日志</string>
+    <string name="log_clear_title">清空这些日志？</string>
+    <string name="log_clear_message">只会清空内存中的副本，且无法恢复。</string>
+    <string name="log_empty">还没有日志</string>
+    <string name="log_copied">日志已复制</string>
+    <string name="log_entries_count">显示 %1$d / %2$d 条</string>
+    <string name="network_log_search">按地址、方法或错误筛选</string>
+    <string name="network_log_empty">还没有记录到 API 请求</string>
 </resources>

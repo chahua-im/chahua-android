@@ -53,11 +53,14 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -144,11 +147,14 @@ internal fun HomeScreen(
     sessionState: SessionManager.SessionState,
     developerEnabled: Boolean,
     onOpenGeneral: () -> Unit,
+    onOpenChatSettings: () -> Unit,
     onOpenSavedMessages: () -> Unit,
     onOpenAppearance: () -> Unit,
     onOpenStickers: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenFriendVerification: () -> Unit,
+    onOpenPrivacy: () -> Unit,
+    onOpenAdvanced: () -> Unit,
     onOpenDeveloper: () -> Unit,
     onRevealDeveloper: () -> Unit,
     onLogout: () -> Unit,
@@ -203,6 +209,12 @@ internal fun HomeScreen(
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SettingsEntryRow(
+                    icon = Icons.Filled.Forum,
+                    title = stringResource(R.string.settings_chat),
+                    onClick = onOpenChatSettings,
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                SettingsEntryRow(
                     icon = Icons.Filled.Bookmark,
                     title = stringResource(R.string.settings_saved_messages),
                     onClick = onOpenSavedMessages,
@@ -230,6 +242,18 @@ internal fun HomeScreen(
                     icon = Icons.Filled.PersonAdd,
                     title = stringResource(R.string.settings_friend_verification),
                     onClick = onOpenFriendVerification,
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                SettingsEntryRow(
+                    icon = Icons.Filled.Lock,
+                    title = stringResource(R.string.settings_privacy),
+                    onClick = onOpenPrivacy,
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                SettingsEntryRow(
+                    icon = Icons.Filled.Tune,
+                    title = stringResource(R.string.settings_advanced),
+                    onClick = onOpenAdvanced,
                 )
                 if (developerEnabled) {
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))

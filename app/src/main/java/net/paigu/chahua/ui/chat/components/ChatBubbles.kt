@@ -146,6 +146,8 @@ internal fun MessageBubble(
     onSaveMessage: () -> Unit,
     onPinMessage: () -> Unit,
     onFavoriteSticker: (Boolean) -> Unit,
+    /** 把图片消息存为贴纸（服务端复用附件原图）。 */
+    onSaveAsSticker: () -> Unit,
     /** 私聊双方都能置顶；群聊只有管理员能置顶。 */
     canPin: Boolean = isAdmin,
     /** 私聊里对方是否已经读到这里（群聊恒为 false）。 */
@@ -606,6 +608,18 @@ internal fun MessageBubble(
                                             onClick = {
                                                 menuExpanded = false
                                                 onFavoriteSticker(!sticker.isFavorited)
+                                            },
+                                        ),
+                                    )
+                                }
+                                if (message.attachments.any { it.kind.startsWith("image") } && !message.isDeleted) {
+                                    add(
+                                        MessageActionItem(
+                                            label = stringResource(R.string.chat_save_as_sticker),
+                                            icon = Icons.Filled.EmojiEmotions,
+                                            onClick = {
+                                                menuExpanded = false
+                                                onSaveAsSticker()
                                             },
                                         ),
                                     )

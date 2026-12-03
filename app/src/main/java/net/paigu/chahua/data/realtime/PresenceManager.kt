@@ -102,6 +102,20 @@ class PresenceManager(
         store.clearPresence()
     }
 
+    /**
+     * 隐私策略变化后强制重新取一次快照。
+     *
+     * 与 [recompute] 不同：即使观察范围没变也会换新 `requestId` 重新发布，
+     * 否则服务端不会重算（例如把自己的在线状态从「所有人」改成「仅好友」，
+     * 对方看到的状态需要立刻失效重取）。断线时只清本地缓存，重连握手会重新发布。
+     */
+    @Synchronized
+    fun refresh() {
+        store.clearPresence()
+        backoff = WatchBackoff()
+        publish(generation)
+    }
+
     /** 以调用方为所有者登记要观察的范围；同一 owner 再次调用会整体替换自己的范围。 */
     @Synchronized
     fun watch(owner: Any, scope: PresenceScope) {

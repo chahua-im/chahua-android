@@ -61,6 +61,7 @@ class ApiClient(
         .writeTimeout(60, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .addInterceptor(ErrorLoggingInterceptor())
+        .addInterceptor(NetworkLoggingInterceptor())
         .addInterceptor(UserAgentInterceptor(context.getString(R.string.x_user_agent)))
         .build()
 

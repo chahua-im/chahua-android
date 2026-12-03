@@ -430,47 +430,25 @@ internal fun GeneralScreen(
             }
 
             if (updateState.updateAvailable) {
-                AlertDialog(
-                    onDismissRequest = onDismissUpdateDialog,
-                    title = {
-                        Text(stringResource(R.string.update_available_title, updateState.latestVersion))
-                    },
-                    text = {
-                        Column(
-                            modifier = Modifier
-                                .heightIn(max = 320.dp)
-                                .verticalScroll(rememberScrollState()),
-                        ) {
-                            Text(
-                                text = updateState.releaseNotes.ifBlank {
-                                    stringResource(R.string.update_release_notes_empty)
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
+                UpdateChangelogDialog(
+                    title = stringResource(
+                        R.string.update_available_title,
+                        updateState.latestVersion,
+                    ),
+                    releaseNotes = updateState.releaseNotes,
+                    downloadLabel = stringResource(R.string.update_download),
+                    onDownload = {
+                        if (updateState.downloadUrl.isNotBlank()) {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(updateState.downloadUrl))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }
                         }
+                        onDismissUpdateDialog()
                     },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                if (updateState.downloadUrl.isNotBlank()) {
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(updateState.downloadUrl))
-                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                        )
-                                    }
-                                }
-                                onDismissUpdateDialog()
-                            },
-                        ) {
-                            Text(stringResource(R.string.update_download))
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = onDismissUpdateDialog) {
-                            Text(stringResource(R.string.update_later))
-                        }
-                    },
+                    onDismiss = onDismissUpdateDialog,
                 )
             }
         }

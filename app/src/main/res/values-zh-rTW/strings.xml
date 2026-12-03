@@ -577,4 +577,146 @@
     <string name="chat_jump_mentions">跳到下一則 @ 提及</string>
     <string name="chat_jump_reactions">跳到下一則有表態的訊息</string>
     <string name="voice_bar_title">語音訊息</string>
+
+    <!-- 階段 3：隱私 / 通知 / 聊天偏好 / 進階 / 貼圖 -->
+    <string name="settings_privacy">隱私</string>
+    <string name="privacy_blocked_users">已封鎖</string>
+    <string name="privacy_blocked_count">%1$d 人</string>
+    <string name="privacy_none">無</string>
+    <string name="privacy_load_failed">載入失敗</string>
+    <string name="privacy_blocks_load_failed">封鎖清單載入失敗</string>
+    <string name="privacy_presence">上線狀態</string>
+    <string name="privacy_presence_everyone">所有人</string>
+    <string name="privacy_presence_friends">僅好友</string>
+    <string name="privacy_presence_nobody">沒有人</string>
+    <string name="privacy_presence_note">這條規則對雙方同時生效：不在你可見範圍內的人，你也看不到對方的上線狀態。</string>
+    <string name="privacy_receipts_title">已讀回執</string>
+    <string name="privacy_receipts_on">開啟</string>
+    <string name="privacy_receipts_off">關閉</string>
+    <string name="privacy_receipts_note">已讀回執只作用於私聊。關閉後，你也看不到對方的已讀狀態。</string>
+    <string name="privacy_exception_count">%1$d 條例外</string>
+    <string name="privacy_unblock">解除</string>
+    <string name="privacy_unblocked">已解除封鎖</string>
+    <string name="privacy_save_failed">儲存失敗：%1$s</string>
+    <string name="privacy_exceptions_title">例外</string>
+    <string name="privacy_exceptions_add">新增例外</string>
+    <string name="privacy_exceptions_search">搜尋好友</string>
+    <string name="privacy_exceptions_share">對該好友分享</string>
+    <string name="privacy_exceptions_hide">對該好友隱藏</string>
+    <string name="privacy_exceptions_remove">刪除例外</string>
+    <string name="privacy_exceptions_empty">還沒有例外</string>
+    <string name="privacy_exceptions_added">已新增</string>
+    <string name="privacy_exceptions_no_friends">沒有符合的好友</string>
+    <string name="privacy_exceptions_load_failed">例外清單載入失敗</string>
+    <string name="privacy_exceptions_friends_load_failed">好友清單載入失敗</string>
+    <string name="privacy_exceptions_clear">清除全部例外</string>
+    <string name="privacy_exceptions_clear_title">清除全部例外？</string>
+    <string name="privacy_exceptions_clear_message">所有人都會重新跟隨全域設定。</string>
+    <string name="privacy_exceptions_edit_hint">選擇對這個好友的處理方式。</string>
+
+    <!-- 階段 3：通知分類、例外與單會話靜音模式 -->
+    <string name="notification_chat_section">聊天通知</string>
+    <string name="notification_category_direct">私聊</string>
+    <string name="notification_category_group">群聊</string>
+    <string name="notification_category_default">預設接收通知</string>
+    <string name="notification_always_on">已開啟</string>
+    <string name="notification_always_off">已關閉</string>
+    <string name="notification_exception_count">%1$d 條例外</string>
+    <string name="notification_exceptions_title">例外（%1$d）</string>
+    <string name="notification_exceptions_add">新增例外</string>
+    <string name="notification_exceptions_empty">這個分類還沒有例外</string>
+    <string name="notification_exceptions_load_failed">例外清單載入失敗</string>
+    <string name="notification_exceptions_clear">清除全部例外</string>
+    <string name="notification_exceptions_clear_title">清除全部例外？</string>
+    <string name="notification_exceptions_clear_message">這個分類下的所有會話都會重新跟隨帳號預設值。</string>
+    <string name="notification_remove_exception">恢復預設</string>
+    <string name="notification_load_more">載入更多</string>
+    <string name="notification_exceptions_picker_empty">沒有可新增的會話</string>
+    <string name="notification_muted">已靜音</string>
+    <string name="notification_unmuted">通知開啟</string>
+    <string name="notification_archived">已封存</string>
+    <string name="notification_chat_settings">聊天通知</string>
+    <string name="notification_mode_inherit">跟隨帳號預設值</string>
+    <string name="notification_mode_always_unmuted">始終通知</string>
+    <string name="notification_mode_always_muted">始終靜音</string>
+    <string name="notification_mute_1h">靜音 1 小時</string>
+    <string name="notification_mute_8h">靜音 8 小時</string>
+    <string name="notification_mute_1d">靜音 1 天</string>
+    <string name="notification_mute_7d">靜音 7 天</string>
+    <string name="notification_save_failed">儲存失敗：%1$s</string>
+
+    <!-- 階段 3：帳號級聊天偏好 -->
+    <string name="settings_chat">聊天</string>
+    <string name="chat_settings_unread_mode">未讀數按訊息條數計算</string>
+    <string name="chat_settings_unread_mode_desc">關閉時分頁與角標按未讀會話數統計（預設）；開啟後按未讀訊息條數統計。</string>
+    <string name="chat_settings_membership_messages">顯示成員進出群訊息</string>
+    <string name="chat_settings_membership_messages_desc">關閉後群裡不再顯示「xxx 加入/退出群聊」這類系統訊息。</string>
+    <string name="chat_settings_synced_note">這兩項偏好儲存在伺服器，多裝置之間自動同步。</string>
+    <string name="chat_settings_load_failed">聊天偏好載入失敗</string>
+
+    <!-- 階段 3：進階設定與診斷 -->
+    <string name="settings_advanced">進階</string>
+    <string name="advanced_show_diagnostics">出錯時記錄診斷資訊</string>
+    <string name="advanced_show_diagnostics_desc">請求失敗時把一份去識別化診斷寫入應用程式日誌，可在開發者選單的日誌檢視器裡複製。</string>
+    <string name="advanced_copy_diagnostics">複製診斷資訊</string>
+    <string name="advanced_copy_diagnostics_desc">版本、裝置、伺服器位址、連線與推送狀態；不含憑證和訊息內容。</string>
+    <string name="advanced_diagnostics_note">診斷不會包含 JWT、推送權杖、訊息文字或聯絡人。</string>
+    <string name="advanced_copied">診斷資訊已複製</string>
+
+    <!-- 階段 3：貼圖發現、貼圖包管理與從訊息存為貼圖 -->
+    <string name="settings_save_short">儲存</string>
+    <string name="settings_pack_reorder">長按拖曳排序</string>
+    <string name="settings_pack_manage">管理貼圖包</string>
+    <string name="settings_pack_edit_info">修改名稱與簡介</string>
+    <string name="settings_pack_make_public">改為公開</string>
+    <string name="settings_pack_make_private">改為私有</string>
+    <string name="settings_pack_make_public_title">改為公開貼圖包？</string>
+    <string name="settings_pack_make_private_title">改為私有貼圖包？</string>
+    <string name="settings_pack_public_warning">公開貼圖包會出現在貼圖發現頁，任何人都可以訂閱。</string>
+    <string name="settings_pack_private_warning">私有貼圖包會從發現頁消失。已訂閱的人仍保留，但新使用者無法找到。</string>
+    <string name="settings_pack_delete">刪除貼圖包</string>
+    <string name="settings_pack_delete_title">刪除這個貼圖包？</string>
+    <string name="settings_pack_delete_warning">貼圖包及其中所有貼圖會從每位訂閱者的清單移除，且無法復原。</string>
+
+    <string name="sticker_discovery_title">發現貼圖包</string>
+    <string name="sticker_discovery_search">搜尋貼圖包</string>
+    <string name="sticker_discovery_trending">熱門</string>
+    <string name="sticker_discovery_popular">最多訂閱</string>
+    <string name="sticker_discovery_subscribe">訂閱</string>
+    <string name="sticker_discovery_subscribed">已訂閱</string>
+    <string name="sticker_discovery_subscribe_failed">訂閱失敗</string>
+    <string name="sticker_discovery_load_failed">貼圖包載入失敗</string>
+    <string name="sticker_discovery_empty">沒有符合的貼圖包</string>
+    <string name="sticker_discovery_no_packs">還沒有公開貼圖包</string>
+    <string name="sticker_create_pack">新增貼圖包</string>
+    <string name="sticker_create_failed">建立失敗：%1$s</string>
+    <string name="sticker_pack_description">簡介（選填）</string>
+    <string name="sticker_pack_visibility">誰可以找到這個貼圖包</string>
+    <string name="sticker_pack_public">公開</string>
+    <string name="sticker_pack_private">私有</string>
+    <string name="sticker_count">%1$d 張貼圖</string>
+    <string name="sticker_recent_subscribers">近期 %1$d 人訂閱</string>
+    <string name="sticker_subscribers">%1$d 人訂閱</string>
+    <string name="sticker_load_more">載入更多</string>
+    <string name="sticker_needs_realtime">從訊息存為貼圖需要即時連線，請稍後再試。</string>
+    <string name="sticker_pick_pack">加入貼圖包</string>
+    <string name="sticker_new_pack">新增貼圖包</string>
+    <string name="chat_save_as_sticker">存為貼圖</string>
+
+    <!-- 階段 3 增補：應用程式日誌與網路日誌檢視器 -->
+    <string name="dev_app_logs">應用程式日誌</string>
+    <string name="dev_app_logs_desc">最近的記憶體日誌，可按等級與標籤篩選</string>
+    <string name="dev_network_logs">網路日誌</string>
+    <string name="dev_network_logs_desc">API 請求的方法、去識別化位址、狀態與耗時</string>
+    <string name="log_level_all">全部</string>
+    <string name="log_search">依標籤或內容篩選</string>
+    <string name="log_copy">複製日誌</string>
+    <string name="log_clear">清除日誌</string>
+    <string name="log_clear_title">清除這些日誌？</string>
+    <string name="log_clear_message">只會清除記憶體中的副本，且無法復原。</string>
+    <string name="log_empty">還沒有日誌</string>
+    <string name="log_copied">日誌已複製</string>
+    <string name="log_entries_count">顯示 %1$d / %2$d 筆</string>
+    <string name="network_log_search">依位址、方法或錯誤篩選</string>
+    <string name="network_log_empty">還沒有記錄到 API 請求</string>
 </resources>

@@ -154,6 +154,11 @@ class SettingsFragment : Fragment() {
     private val viewModel: SettingsViewModel by viewModels()
     private val stickersViewModel: StickersViewModel by viewModels()
     private val savedMessagesViewModel: SavedMessagesViewModel by viewModels()
+    private val privacyViewModel: PrivacyViewModel by viewModels()
+    private val notificationSettingsViewModel: NotificationSettingsViewModel by viewModels()
+    private val chatSettingsViewModel: ChatSettingsViewModel by viewModels()
+    private val stickerDiscoveryViewModel: StickerDiscoveryViewModel by viewModels()
+    private val logViewerViewModel: LogViewerViewModel by viewModels()
 
     override fun onCreateView(
         inflater: android.view.LayoutInflater,
@@ -176,6 +181,11 @@ class SettingsFragment : Fragment() {
                             viewModel = viewModel,
                             stickersViewModel = stickersViewModel,
                             savedMessagesViewModel = savedMessagesViewModel,
+                            privacyViewModel = privacyViewModel,
+                            notificationSettingsViewModel = notificationSettingsViewModel,
+                            chatSettingsViewModel = chatSettingsViewModel,
+                            stickerDiscoveryViewModel = stickerDiscoveryViewModel,
+                            logViewerViewModel = logViewerViewModel,
                             onLoggedOut = {
                                 startActivity(
                                     Intent(requireContext(), AuthActivity::class.java).addFlags(
@@ -209,15 +219,25 @@ class SettingsFragment : Fragment() {
 private enum class SettingsPage(val titleRes: Int) {
     HOME(R.string.tab_settings),
     GENERAL(R.string.settings_general),
+    CHAT(R.string.settings_chat),
     SAVED_MESSAGES(R.string.settings_saved_messages),
     CACHE(R.string.settings_cache),
     LANGUAGE(R.string.settings_language),
     APPEARANCE(R.string.settings_appearance),
     STICKERS(R.string.settings_emoji_stickers),
     STICKER_PACK(R.string.settings_emoji_stickers),
+    STICKER_DISCOVERY(R.string.sticker_discovery_title),
     NOTIFICATIONS(R.string.settings_notifications),
     FRIEND_VERIFICATION(R.string.settings_friend_verification),
+    NOTIFICATION_CATEGORY(R.string.settings_notifications),
+    ADVANCED(R.string.settings_advanced),
+    PRIVACY(R.string.settings_privacy),
+    BLOCKED_USERS(R.string.privacy_blocked_users),
+    PRESENCE(R.string.privacy_presence),
+    READ_RECEIPTS(R.string.privacy_receipts_title),
     DEVELOPER(R.string.settings_developer),
+    APP_LOGS(R.string.dev_app_logs),
+    NETWORK_LOGS(R.string.dev_network_logs),
 }
 
 @Composable
@@ -225,6 +245,11 @@ private fun SettingsScreen(
     viewModel: SettingsViewModel,
     stickersViewModel: StickersViewModel,
     savedMessagesViewModel: SavedMessagesViewModel,
+    privacyViewModel: PrivacyViewModel,
+    notificationSettingsViewModel: NotificationSettingsViewModel,
+    chatSettingsViewModel: ChatSettingsViewModel,
+    stickerDiscoveryViewModel: StickerDiscoveryViewModel,
+    logViewerViewModel: LogViewerViewModel,
     onLoggedOut: () -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -235,8 +260,12 @@ private fun SettingsScreen(
 
     var pageName by rememberSaveable { mutableStateOf(SettingsPage.HOME.name) }
     var selectedPackId by rememberSaveable { mutableStateOf<String?>(null) }
+    var notificationCategory by rememberSaveable { mutableStateOf(NotificationCategory.GROUP) }
 
-    val page = remember(pageName) { SettingsPage.valueOf(pageName) }
+    // 页面名来自 rememberSaveable：升级后枚举项可能变化，未知值回落到主页而不是崩溃。
+    val page = remember(pageName) {
+        runCatching { SettingsPage.valueOf(pageName) }.getOrDefault(SettingsPage.HOME)
+    }
     // BackHandler 的回调可能捕获到旧的一次组合，这里始终读取最新页面状态。
     val currentPage by rememberUpdatedState(page)
 
@@ -253,18 +282,28 @@ private fun SettingsScreen(
     fun navigateBack() {
         when (currentPage) {
             SettingsPage.GENERAL,
+            SettingsPage.CHAT,
             SettingsPage.APPEARANCE,
             SettingsPage.SAVED_MESSAGES,
             SettingsPage.STICKERS,
             SettingsPage.NOTIFICATIONS,
             SettingsPage.FRIEND_VERIFICATION,
+            SettingsPage.PRIVACY,
+            SettingsPage.ADVANCED,
             SettingsPage.DEVELOPER -> navigate(SettingsPage.HOME)
+            SettingsPage.NOTIFICATION_CATEGORY -> navigate(SettingsPage.NOTIFICATIONS)
+            SettingsPage.BLOCKED_USERS,
+            SettingsPage.PRESENCE,
+            SettingsPage.READ_RECEIPTS -> navigate(SettingsPage.PRIVACY)
             SettingsPage.CACHE,
             SettingsPage.LANGUAGE -> navigate(SettingsPage.GENERAL)
             SettingsPage.STICKER_PACK -> {
                 selectedPackId = null
                 navigate(SettingsPage.STICKERS)
             }
+            SettingsPage.STICKER_DISCOVERY -> navigate(SettingsPage.STICKERS)
+            SettingsPage.APP_LOGS,
+            SettingsPage.NETWORK_LOGS -> navigate(SettingsPage.DEVELOPER)
             SettingsPage.HOME -> Unit
         }
     }
@@ -289,11 +328,14 @@ private fun SettingsScreen(
             sessionState = sessionState,
             developerEnabled = settings.developerEnabled,
             onOpenGeneral = { navigate(SettingsPage.GENERAL) },
+            onOpenChatSettings = { navigate(SettingsPage.CHAT) },
             onOpenSavedMessages = { navigate(SettingsPage.SAVED_MESSAGES) },
             onOpenAppearance = { navigate(SettingsPage.APPEARANCE) },
             onOpenStickers = { navigate(SettingsPage.STICKERS) },
             onOpenNotifications = { navigate(SettingsPage.NOTIFICATIONS) },
             onOpenFriendVerification = { navigate(SettingsPage.FRIEND_VERIFICATION) },
+            onOpenPrivacy = { navigate(SettingsPage.PRIVACY) },
+            onOpenAdvanced = { navigate(SettingsPage.ADVANCED) },
             onOpenDeveloper = { navigate(SettingsPage.DEVELOPER) },
             onRevealDeveloper = { viewModel.setDeveloperEnabled(true) },
             onLogout = viewModel::logout,
@@ -321,6 +363,10 @@ private fun SettingsScreen(
             onPlusOneEnabledChange = viewModel::setPlusOneEnabled,
             onVideoPrecacheEnabledChange = viewModel::setVideoPrecacheEnabled,
             onVideoPrecacheOnMeteredChange = viewModel::setVideoPrecacheOnMetered,
+        )
+        SettingsPage.CHAT -> ChatSettingsScreen(
+            viewModel = chatSettingsViewModel,
+            onBack = { navigate(SettingsPage.HOME) },
         )
         SettingsPage.SAVED_MESSAGES -> SavedMessagesScreen(
             viewModel = savedMessagesViewModel,
@@ -383,6 +429,7 @@ private fun SettingsScreen(
                 selectedPackId = packId
                 navigate(SettingsPage.STICKER_PACK)
             },
+            onOpenDiscovery = { navigate(SettingsPage.STICKER_DISCOVERY) },
         )
         SettingsPage.STICKER_PACK -> {
             val packId = selectedPackId
@@ -400,16 +447,58 @@ private fun SettingsScreen(
                 )
             }
         }
+        SettingsPage.STICKER_DISCOVERY -> StickerDiscoveryScreen(
+            viewModel = stickerDiscoveryViewModel,
+            onOpenPack = { packId ->
+                selectedPackId = packId
+                navigate(SettingsPage.STICKER_PACK)
+            },
+            onBack = { navigate(SettingsPage.STICKERS) },
+        )
         SettingsPage.NOTIFICATIONS -> NotificationsScreen(
             settings = settings,
+            notificationViewModel = notificationSettingsViewModel,
             onNotificationsEnabledChange = viewModel::setNotificationsEnabled,
             onPersistentNotificationEnabledChange = viewModel::setPersistentNotificationEnabled,
             onRequestIgnoreBatteryOptimization = viewModel::requestIgnoreBatteryOptimization,
+            onOpenCategory = { kind ->
+                notificationCategory = kind
+                navigate(SettingsPage.NOTIFICATION_CATEGORY)
+            },
             onBack = { navigate(SettingsPage.HOME) },
+        )
+        SettingsPage.NOTIFICATION_CATEGORY -> NotificationCategoryScreen(
+            kind = notificationCategory,
+            viewModel = notificationSettingsViewModel,
+            onBack = { navigate(SettingsPage.NOTIFICATIONS) },
         )
         SettingsPage.FRIEND_VERIFICATION -> FriendVerificationScreen(
             viewModel = viewModel,
             onBack = { navigate(SettingsPage.HOME) },
+        )
+        SettingsPage.ADVANCED -> AdvancedSettingsScreen(
+            viewModel = viewModel,
+            onBack = { navigate(SettingsPage.HOME) },
+        )
+        SettingsPage.PRIVACY -> PrivacyScreen(
+            viewModel = privacyViewModel,
+            onOpenBlocks = { navigate(SettingsPage.BLOCKED_USERS) },
+            onOpenFriendVerification = { navigate(SettingsPage.FRIEND_VERIFICATION) },
+            onOpenPresence = { navigate(SettingsPage.PRESENCE) },
+            onOpenReceipts = { navigate(SettingsPage.READ_RECEIPTS) },
+            onBack = { navigate(SettingsPage.HOME) },
+        )
+        SettingsPage.BLOCKED_USERS -> BlockedUsersScreen(
+            viewModel = privacyViewModel,
+            onBack = { navigate(SettingsPage.PRIVACY) },
+        )
+        SettingsPage.PRESENCE -> PresenceSettingsScreen(
+            viewModel = privacyViewModel,
+            onBack = { navigate(SettingsPage.PRIVACY) },
+        )
+        SettingsPage.READ_RECEIPTS -> ReadReceiptSettingsScreen(
+            viewModel = privacyViewModel,
+            onBack = { navigate(SettingsPage.PRIVACY) },
         )
         SettingsPage.DEVELOPER -> DeveloperScreen(
             viewModel = viewModel,
@@ -420,6 +509,16 @@ private fun SettingsScreen(
                 viewModel.setDeveloperEnabled(false)
                 navigate(SettingsPage.HOME)
             },
+            onOpenAppLogs = { navigate(SettingsPage.APP_LOGS) },
+            onOpenNetworkLogs = { navigate(SettingsPage.NETWORK_LOGS) },
+        )
+        SettingsPage.APP_LOGS -> AppLogViewerScreen(
+            viewModel = logViewerViewModel,
+            onBack = { navigate(SettingsPage.DEVELOPER) },
+        )
+        SettingsPage.NETWORK_LOGS -> NetworkLogViewerScreen(
+            viewModel = logViewerViewModel,
+            onBack = { navigate(SettingsPage.DEVELOPER) },
         )
         }
     }

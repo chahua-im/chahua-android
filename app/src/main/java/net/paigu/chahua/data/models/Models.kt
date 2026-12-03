@@ -48,6 +48,14 @@ data class MeResponse(
     val gender: Int = 0,
     val stickerPackOrder: List<StickerPackOrderItemDto> = emptyList(),
     val permissions: List<String> = emptyList(),
+    /** 账号级通知默认值：群聊/私聊默认静音。 */
+    val muteGroupChatsByDefault: Boolean = false,
+    val muteDirectChatsByDefault: Boolean = false,
+    /** 群里是否显示成员进出消息。 */
+    val showMembershipMessages: Boolean = true,
+    /** false 按会话计未读（默认），true 按消息条数计。 */
+    val showUnreadMessageCount: Boolean = false,
+    val groupChatWriteRestricted: Boolean = false,
 )
 
 @Serializable
@@ -397,6 +405,8 @@ data class StickerPackSummaryDto(
     val stickerCount: Long = 0,
     val isSubscribed: Boolean = false,
     val previewSticker: StickerPackPreviewStickerDto? = null,
+    /** public | private；仅贴纸包主人可以修改。 */
+    val visibility: String = "public",
 )
 
 @Serializable
@@ -421,6 +431,7 @@ data class StickerPackDetailResponse(
     val stickerCount: Long = 0,
     val isSubscribed: Boolean = false,
     val previewSticker: StickerPackPreviewStickerDto? = null,
+    val visibility: String = "public",
     val stickers: List<StickerSummaryDto> = emptyList(),
 )
 
@@ -531,6 +542,8 @@ data class CreateFriendRequestBody(
 data class CreateStickerPackBody(
     val name: String,
     val description: String? = null,
+    /** public | private；省略时服务端按 public 处理。 */
+    val visibility: String? = null,
 )
 
 @Serializable
@@ -658,6 +671,10 @@ data class GroupInfoDto(
     val visibility: String = "private",
     val createdAt: String? = null,
     val mutedUntil: String? = null,
+    /** null 表示跟随账号默认值；true 永久静音；false 永久通知。 */
+    val muteOverride: Boolean? = null,
+    /** 服务端算好的最终静音状态（含账号默认值与临时静音）。 */
+    val isMuted: Boolean = false,
     val myRole: String? = null,
     val kind: String = "group",
     /** DM 会话中的对端用户；普通群聊为 null。 */

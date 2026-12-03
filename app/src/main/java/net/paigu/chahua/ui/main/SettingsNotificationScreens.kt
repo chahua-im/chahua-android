@@ -55,8 +55,10 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Settings
@@ -150,12 +152,15 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 @Composable
 internal fun NotificationsScreen(
     settings: net.paigu.chahua.data.AppSettings,
+    notificationViewModel: NotificationSettingsViewModel,
     onNotificationsEnabledChange: (Boolean) -> Unit,
     onPersistentNotificationEnabledChange: (Boolean) -> Unit,
     onRequestIgnoreBatteryOptimization: () -> Unit,
+    onOpenCategory: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val notificationState by notificationViewModel.uiState.collectAsState()
     var permissionGranted by remember { mutableStateOf(false) }
     var batteryOptimizationIgnored by remember {
         mutableStateOf(BatteryOptimization.isIgnoringBatteryOptimizations(context))
@@ -163,6 +168,9 @@ internal fun NotificationsScreen(
 
     LaunchedEffect(Unit) {
         permissionGranted = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        notificationViewModel.loadDefaults()
+        notificationViewModel.loadCategory(NotificationCategory.DM)
+        notificationViewModel.loadCategory(NotificationCategory.GROUP)
     }
     // 从系统授权框返回后刷新电池优化状态。
     LifecycleResumeEffect(Unit) {
@@ -217,6 +225,27 @@ internal fun NotificationsScreen(
                         onCheckedChange = onNotificationsEnabledChange,
                     )
                 }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.notification_chat_section),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Card(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                NotificationCategorySummaryRow(
+                    kind = NotificationCategory.DM,
+                    title = stringResource(R.string.notification_category_direct),
+                    state = notificationState,
+                    onClick = { onOpenCategory(NotificationCategory.DM) },
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                NotificationCategorySummaryRow(
+                    kind = NotificationCategory.GROUP,
+                    title = stringResource(R.string.notification_category_group),
+                    state = notificationState,
+                    onClick = { onOpenCategory(NotificationCategory.GROUP) },
+                )
             }
             Spacer(modifier = Modifier.height(16.dp))
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -339,6 +368,75 @@ internal fun NotificationsScreen(
                 }
             }
         }
+    }
+}
+
+/**
+ * 通知分类摘要行：账号默认开关状态 + 例外数量。
+ *
+ * 例外数量用服务端分页返回的 `totalCount`，不是已加载行数。
+ */
+@Composable
+private fun NotificationCategorySummaryRow(
+    kind: String,
+    title: String,
+    state: NotificationSettingsUiState,
+    onClick: () -> Unit,
+) {
+    val defaults = state.defaults
+    val enabled = if (kind == NotificationCategory.GROUP) {
+        defaults?.muteGroupChatsByDefault == false
+    } else {
+        defaults?.muteDirectChatsByDefault == false
+    }
+    val category = state.category(kind)
+    val subtitle = buildString {
+        when {
+            defaults == null && state.defaultsLoading -> append(stringResource(R.string.settings_loading))
+            defaults == null -> append(stringResource(R.string.privacy_load_failed))
+            enabled -> append(stringResource(R.string.notification_always_on))
+            else -> append(stringResource(R.string.notification_always_off))
+        }
+        if (category.totalCount > 0) {
+            append(" · ")
+            append(stringResource(R.string.notification_exception_count, category.totalCount))
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = if (kind == NotificationCategory.GROUP) {
+                Icons.Filled.Group
+            } else {
+                Icons.Filled.Person
+            },
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(modifier = Modifier.width(16.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
