@@ -73,6 +73,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Bookmark
@@ -126,6 +127,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -187,6 +189,11 @@ import net.paigu.chahua.ui.common.AuthAsyncImage
 import net.paigu.chahua.ui.common.UserAvatar
 import net.paigu.chahua.ui.common.UserProfileDialog
 import net.paigu.chahua.ui.common.formatTime
+import net.paigu.chahua.ui.common.groupPresenceText
+import net.paigu.chahua.ui.common.localDateOf
+import net.paigu.chahua.ui.common.messagePreviewText
+import net.paigu.chahua.ui.common.MessageListSkeleton
+import net.paigu.chahua.ui.common.presenceText
 import net.paigu.chahua.ui.common.messagePreviewText
 import net.paigu.chahua.ui.common.renderMentionsAsText
 import net.paigu.chahua.ui.chat.components.AttachMenuSheet
@@ -199,6 +206,7 @@ import net.paigu.chahua.ui.chat.components.ReplyBanner
 import net.paigu.chahua.ui.chat.components.StickerPanel
 import net.paigu.chahua.ui.chat.components.SystemMessageLine
 import net.paigu.chahua.ui.chat.components.VoicePhase
+import net.paigu.chahua.ui.chat.components.VoicePlaybackBar
 import net.paigu.chahua.ui.chat.components.VoiceRecorderRef
 import net.paigu.chahua.ui.chat.components.VoiceRecordingPanel
 import net.paigu.chahua.ui.chat.components.chatItemKey
@@ -217,6 +225,7 @@ import java.time.Instant
 import java.util.Base64
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -380,6 +389,23 @@ internal fun ChatScreen(
     val quickReactions by viewModel.quickReactionEmojis.collectAsState()
     val pendingForward by viewModel.pendingForward.collectAsState()
     val readReceiptId by viewModel.readReceiptId.collectAsState()
+    val peerPresence by viewModel.peerPresence.collectAsState()
+    val groupPresence by viewModel.groupPresence.collectAsState()
+    val mentionJumpIds by viewModel.mentionJumpIds.collectAsState()
+    val reactionJumpIds by viewModel.reactionJumpIds.collectAsState()
+    val voiceState by net.paigu.chahua.ui.chat.components.VoicePlayback.state.collectAsState()
+    // 语音倍速是持久化设置：进入页面时把状态同步一次（未播放时也能显示正确的倍速）。
+    LaunchedEffect(Unit) {
+        net.paigu.chahua.ui.chat.components.VoicePlayback.syncSpeedWithSettings()
+    }
+    // 「N 分钟前」这类文案需要按时间推进重算：每 30 秒刷新一次时间戳即可。
+    var presenceNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            presenceNow = System.currentTimeMillis()
+        }
+    }
     val context = LocalContext.current
     val me = viewModel.myUser()
     val appSettings = LocalAppSettings.current
@@ -389,6 +415,8 @@ internal fun ChatScreen(
         it.targetChatId == chatId && it.targetThreadId == threadId
     }
     var showRecallConfirm by remember { mutableStateOf(false) }
+    /** 从引用预览跳走前的落点：下箭头优先回到这里（PWA 的三级优先）。 */
+    var returnTarget by remember { mutableStateOf<String?>(null) }
 
     // 会话页可见时收到的新消息直接算已读（不可见时保留未读红点）。
     LifecycleResumeEffect(Unit) {
@@ -456,6 +484,14 @@ internal fun ChatScreen(
     var composerFocusSignal by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+
+    /** 滚动到指定消息（按当前时间线换算 LazyColumn 的反向下标）。 */
+    fun scrollToMessage(messageId: String) {
+        val index = messages.indexOfFirst { it is ChatItem.Server && it.message.id == messageId }
+        if (index >= 0) {
+            scope.launch { listState.animateScrollToItem(messages.lastIndex - index) }
+        }
+    }
     var restoreScrollKey by remember { mutableStateOf<String?>(null) }
     var voicePhase by remember { mutableStateOf<VoicePhase?>(null) }
     var voiceFile by remember { mutableStateOf<File?>(null) }
@@ -751,6 +787,13 @@ internal fun ChatScreen(
             viewModel.clearScrollTarget()
         }
     }
+    // 高亮动画与气泡内的 1.4s 淡出对齐，播完清掉标记避免重复触发。
+    LaunchedEffect(uiState.highlightMessageId) {
+        if (uiState.highlightMessageId != null) {
+            delay(1_600)
+            viewModel.clearHighlight()
+        }
+    }
     LaunchedEffect(messages) {
         val key = restoreScrollKey ?: return@LaunchedEffect
         val index = messages.indexOfFirst { chatItemKey(it) == key }
@@ -761,6 +804,37 @@ internal fun ChatScreen(
     }
     LaunchedEffect(needOlder) {
         if (needOlder) viewModel.loadOlder()
+    }
+
+    // 浮动日期：滚动时在顶部显示当前可见消息的日期，停止滚动 1.2s 后淡出。
+    val shortDayPattern = stringResource(R.string.time_format_month_day)
+    val fullDayPattern = stringResource(R.string.time_format_year_month_day)
+    val todayForDate = remember { java.time.LocalDate.now() }
+    fun dayLabel(iso: String?): String? {
+        val date = localDateOf(iso) ?: return null
+        val pattern = if (date.year == todayForDate.year) shortDayPattern else fullDayPattern
+        return date.format(java.time.format.DateTimeFormatter.ofPattern(pattern, java.util.Locale.getDefault()))
+    }
+    var floatingDateText by remember { mutableStateOf<String?>(null) }
+    var floatingDateVisible by remember { mutableStateOf(false) }
+    val messagesForDate by rememberUpdatedState(messages)
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.isScrollInProgress }
+            .collectLatest { (index, scrolling) ->
+                val item = messagesForDate.getOrNull(messagesForDate.lastIndex - index)
+                val iso = when (item) {
+                    is ChatItem.Server -> item.message.createdAt
+                    is ChatItem.Pending -> item.pending.createdAt
+                    else -> null
+                }
+                dayLabel(iso)?.let { floatingDateText = it }
+                if (scrolling) {
+                    floatingDateVisible = true
+                } else {
+                    delay(1_200)
+                    floatingDateVisible = false
+                }
+            }
     }
     // 视频预缓存：停留在包含视频的消息上约 1.3 秒（期间画面不再变化）后自动开始缓存；
     // 快速滑过不会触发，设置里可整体关闭以省流量；计费网络下是否自动缓存另有一项开关。
@@ -869,13 +943,26 @@ internal fun ChatScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (uiState.threadMode) {
-                            Text(
-                                text = stringResource(R.string.chat_thread_subtitle, uiState.threadReplyCount),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        // 第二行固定保留高度：话题显示回复数；私聊显示对端在线状态；
+                        // 群聊显示「N 位成员，M 人在线」。没有内容时用空格占位，避免标题跳动。
+                        val subtitle = when {
+                            uiState.threadMode ->
+                                stringResource(R.string.chat_thread_subtitle, uiState.threadReplyCount)
+
+                            uiState.isDm -> presenceText(peerPresence, presenceNow)
+                            else -> groupPresenceText(groupPresence)
+                        } ?: " "
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (!uiState.threadMode && peerPresence?.online == true) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 },
                 navigationIcon = {
@@ -1221,7 +1308,7 @@ internal fun ChatScreen(
                 },
         ) {
             if (uiState.loading && messages.isEmpty()) {
-                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                MessageListSkeleton()
             } else if (messages.isEmpty()) {
                 Text(
                     text = stringResource(R.string.chat_empty),
@@ -1294,6 +1381,11 @@ internal fun ChatScreen(
                                 top = if (grouping && sameSenderWithPrevious) 0.dp else 6.dp,
                             )
                             .animateItem()
+                        // 未读分隔线：进入会话时按服务端已读位置取一次，阅读过程中固定不动。
+                        val showUnreadDivider = item is ChatItem.Server &&
+                            item.message.id == uiState.unreadDividerBeforeId
+                        Column {
+                            if (showUnreadDivider) UnreadDivider()
                         when (item) {
                             is ChatItem.Server -> if (item.message.messageType == "system") {
                                 // 系统消息：居中一行本地化文案，点击跳转被指向的消息 / 用户。
@@ -1320,6 +1412,7 @@ internal fun ChatScreen(
                                 isDm = uiState.isDm,
                                 selectionMode = uiState.selectionMode,
                                 selected = item.message.id in uiState.selectedIds,
+                                highlighted = uiState.highlightMessageId == item.message.id,
                                 onToggleSelect = { viewModel.toggleSelection(item.message.id) },
                                 onExtendSelection = { viewModel.extendSelectionTo(item.message.id) },
                                 onEnterSelection = { viewModel.enterSelection(item.message.id) },
@@ -1372,6 +1465,11 @@ internal fun ChatScreen(
                                 onReply = { startReply(item.message) },
                                 onRepeat = { viewModel.repeatMessage(item.message) },
                                 onOpenReply = {
+                                    // 记录跳走前的落点：下箭头优先回到引用来源。
+                                    val anchor = listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? String
+                                    returnTarget = anchor
+                                        ?.takeIf { it.startsWith("s:") }
+                                        ?.removePrefix("s:")
                                     item.message.replyToMessage?.id?.let(viewModel::jumpToMessage)
                                 },
                                 onOpenThread = { onOpenThread(item.message.id) },
@@ -1452,6 +1550,37 @@ internal fun ChatScreen(
                                 onAvatarClick = { profileUser = it },
                             )
                         }
+                        }
+                    }
+                    // 向下补页：reverseLayout 下 index 0 在视觉底部，只有窗口之外
+                    // 还有更新消息（newerCursor 非空）时才出现。
+                    if (uiState.hasNewer) {
+                        item(key = "load_newer") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (uiState.loadingNewer) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    TextButton(onClick = { viewModel.loadNewer() }) {
+                                        Icon(
+                                            Icons.Filled.ArrowDownward,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(stringResource(R.string.conversation_load_newer))
+                                    }
+                                }
+                            }
+                        }
                     }
                     if (uiState.loadingOlder) {
                         item(key = "loading_older") {
@@ -1473,24 +1602,82 @@ internal fun ChatScreen(
                             .padding(horizontal = 12.dp, vertical = 4.dp),
                     )
                 }
-            }
-            if (!nearBottom) {
-                FloatingActionButton(
-                    onClick = {
-                        scope.launch { listState.scrollToItem(0) }
-                    },
+                // 浮动日期压在置顶横幅下方，避免两块浮层重叠；吸顶语音条出现时再往下让位。
+                FloatingDateLabel(
+                    text = floatingDateText,
+                    visible = floatingDateVisible,
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 12.dp, bottom = 12.dp)
-                        .size(40.dp),
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.primary,
-                    shape = CircleShape,
-                ) {
-                    Icon(
-                        Icons.Filled.ArrowDownward,
-                        contentDescription = stringResource(R.string.chat_jump_to_latest),
+                        .align(Alignment.TopCenter)
+                        .padding(
+                            top = when {
+                                voiceState.url != null -> 64.dp
+                                uiState.pins.isNotEmpty() && !uiState.threadMode -> 60.dp
+                                else -> 6.dp
+                            },
+                        ),
+                )
+                VoicePlaybackBar(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
+            // 右下角浮层：未读 @ / 未读表态 / 回到最新，按可用性从下往上堆叠。
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 12.dp, bottom = 12.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (reactionJumpIds.isNotEmpty()) {
+                    TargetJumpButton(
+                        icon = Icons.Filled.Favorite,
+                        count = reactionJumpIds.size,
+                        contentDescription = stringResource(R.string.chat_jump_reactions),
+                        onClick = { viewModel.jumpToNextReaction() },
                     )
+                }
+                if (mentionJumpIds.isNotEmpty()) {
+                    TargetJumpButton(
+                        icon = Icons.Filled.AlternateEmail,
+                        count = mentionJumpIds.size,
+                        contentDescription = stringResource(R.string.chat_jump_mentions),
+                        onClick = { viewModel.jumpToNextMention() },
+                    )
+                }
+                if (!nearBottom) {
+                    FloatingActionButton(
+                        onClick = {
+                            // 三级优先：引用来源 → 未读起点 → 最新。
+                            val target = returnTarget
+                            val dividerId = uiState.unreadDividerBeforeId
+                            val dividerIndex = messages.indexOfFirst {
+                                it is ChatItem.Server && it.message.id == dividerId
+                            }
+                            val dividerLazyIndex = if (dividerIndex >= 0) messages.lastIndex - dividerIndex else -1
+                            when {
+                                target != null -> {
+                                    returnTarget = null
+                                    scrollToMessage(target)
+                                }
+
+                                dividerLazyIndex > listState.firstVisibleItemIndex ->
+                                    scope.launch { listState.animateScrollToItem(dividerLazyIndex) }
+
+                                else -> scope.launch { listState.scrollToItem(0) }
+                            }
+                        },
+                        modifier = Modifier.size(40.dp),
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.primary,
+                        shape = CircleShape,
+                    ) {
+                        Icon(
+                            Icons.Filled.ArrowDownward,
+                            contentDescription = stringResource(R.string.chat_jump_to_latest),
+                        )
+                    }
                 }
             }
         }

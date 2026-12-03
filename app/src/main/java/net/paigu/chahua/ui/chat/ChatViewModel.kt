@@ -43,7 +43,10 @@ import net.paigu.chahua.data.MAX_REACTIONS_PER_USER_PER_MESSAGE
 import net.paigu.chahua.core.AppGraph
 import net.paigu.chahua.data.models.ListMessagesResponse
 import net.paigu.chahua.data.realtime.ConversationRef
+import net.paigu.chahua.data.realtime.GroupPresenceSnapshot
 import net.paigu.chahua.data.realtime.MessageSyncEvent
+import net.paigu.chahua.data.realtime.PresenceScope
+import net.paigu.chahua.data.realtime.UserPresence
 import net.paigu.chahua.R
 import net.paigu.chahua.service.ChatMessagingService
 import net.paigu.chahua.ui.media.VideoCompressor
@@ -87,11 +90,41 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         chatId?.let { receipts[it] }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    /** DM 对端 uid（在线状态订阅范围）。 */
+    private val _peerUid = MutableStateFlow<Int?>(null)
+
+    /** DM 对端的在线状态（`presence.watch` 的服务端快照）。 */
+    val peerPresence: StateFlow<UserPresence?> = combine(store.userPresence, _peerUid) { presence, uid ->
+        uid?.let { presence[it] }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** 群聊的成员数 / 在线人数。 */
+    val groupPresence: StateFlow<GroupPresenceSnapshot?> = combine(store.groupPresence, _chatId) { presence, chatId ->
+        chatId?.let { presence[it] }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** `presence.watch` 的调用方标识（切换会话时整体替换）。 */
+    private val presenceOwner = Any()
+
+    /** 未读 @ 提及的目标消息（新→旧），点一次跳到下一条更早的。 */
+    private val _mentionJumpIds = MutableStateFlow<List<String>>(emptyList())
+    val mentionJumpIds: StateFlow<List<String>> = _mentionJumpIds.asStateFlow()
+
+    /** 有未读表态的目标消息（新→旧）。 */
+    private val _reactionJumpIds = MutableStateFlow<List<String>>(emptyList())
+    val reactionJumpIds: StateFlow<List<String>> = _reactionJumpIds.asStateFlow()
+
+    /** 本次进入会话拿到的表态快照边界；离开时回传给 ack 接口。 */
+    private var reactionReadThrough: String? = null
+
     /** 多选锚点：用于「选择到这里」扩选。 */
     private var selectionAnchor: String? = null
 
     /** 已随转发一起发送过的附言（避免占位确认重试时重复发一遍）。 */
     private var pendingForwardCommentSent = false
+
+    /** 未读分隔线是否已在本次进入会话时取过（之后不再随阅读移动）。 */
+    private var unreadDividerCaptured = false
 
     private var initialized = false
     private var currentKey: String? = null
@@ -137,6 +170,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         pendingReadId = null
         _chatId.value = chatId
         _threadId.value = threadId
+        _peerUid.value = null
+        _mentionJumpIds.value = emptyList()
+        _reactionJumpIds.value = emptyList()
+        reactionReadThrough = null
+        // 切换会话时先释放上一个会话的在线状态订阅。
+        AppGraph.presence.unwatch(presenceOwner)
         _pending.value = emptyList()
         _messages.value = emptyList()
         _mentionCandidates.value = emptyList()
@@ -147,6 +186,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         )
         selectionAnchor = null
         pendingForwardCommentSent = false
+        unreadDividerCaptured = false
         // 消息增量同步：当前会话优先重放，并订阅它的绝对未读/已读状态。
         AppGraph.messageSync.setPriorityChat(chatId)
         AppGraph.conversationWatches.watchStateScopes(
@@ -203,12 +243,72 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         // 私聊已读回执：进入会话时取一次对端可见游标，之后靠事件 + REST 刷新。
                         runCatching { api.readReceipt(chatId, threadId) }
                             .onSuccess { receipt -> store.setReadReceipt(chatId, receipt.lastReadMessageId) }
+                        info.peer?.uid?.let { peerUid ->
+                            _peerUid.value = peerUid
+                            AppGraph.presence.watch(presenceOwner, PresenceScope(userIds = listOf(peerUid)))
+                        }
+                    } else {
+                        // 群聊：订阅聚合在线人数（成员数 / 在线数），标题第二行直接展示。
+                        AppGraph.presence.watch(presenceOwner, PresenceScope(chatIds = listOf(chatId)))
                     }
+                    refreshUnreadTargets()
                 }
             refreshPins(chatId)
         }
         loadMessages()
         initialMessageId?.let { jumpToMessage(it) }
+        // 定向通知（@ / 回复 / 表态）到达时刷新跳转目标列表。
+        viewModelScope.launch {
+            store.notificationEvents.collect { event ->
+                val payload = event.payload
+                val sameChat = payload.chatId == _chatId.value
+                val sameThread = (payload.threadRootId ?: "") == (_threadId.value ?: "")
+                if (sameChat && sameThread) refreshUnreadTargets()
+            }
+        }
+    }
+
+    // ---- 未读 @ / 表态跳转 ----
+
+    /** 重新拉取未读 @ 与未读表态的目标消息（群聊才有 @）。 */
+    fun refreshUnreadTargets() {
+        viewModelScope.launch { loadUnreadTargets() }
+    }
+
+    private suspend fun loadUnreadTargets() {
+        val chatId = _chatId.value ?: return
+        val threadId = _threadId.value
+        if (!_uiState.value.isDm) {
+            runCatching { api.unreadMentions(chatId, threadId) }
+                .onSuccess { resp ->
+                    _mentionJumpIds.value = resp.messageIds
+                        .distinct()
+                        .sortedByDescending { it.toLongOrNull() ?: 0L }
+                }
+        } else {
+            _mentionJumpIds.value = emptyList()
+        }
+        runCatching { api.unreadReactions(chatId, threadId, after = reactionReadThrough) }
+            .onSuccess { resp ->
+                resp.readThrough?.let { reactionReadThrough = it }
+                _reactionJumpIds.value = (resp.messageIds + _reactionJumpIds.value)
+                    .distinct()
+                    .sortedByDescending { it.toLongOrNull() ?: 0L }
+            }
+    }
+
+    /** 跳到下一条未读 @；跳完即从候选里移除（与 Web 端一致）。 */
+    fun jumpToNextMention() {
+        val target = _mentionJumpIds.value.lastOrNull() ?: return
+        _mentionJumpIds.value = _mentionJumpIds.value - target
+        jumpToMessage(target)
+    }
+
+    /** 跳到下一条有未读表态的消息。 */
+    fun jumpToNextReaction() {
+        val target = _reactionJumpIds.value.lastOrNull() ?: return
+        _reactionJumpIds.value = _reactionJumpIds.value - target
+        jumpToMessage(target)
     }
 
     /** 重新拉取置顶消息列表。 */
@@ -490,6 +590,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
                 .onSuccess { resp ->
                     store.setMessages(chatId, threadId, resp.messages)
+                    captureUnreadDivider(chatId, threadId, resp.messages)
+                    _uiState.value = _uiState.value.copy(
+                        hasNewer = resp.newerCursor != null,
+                    )
                     resp.messages.lastOrNull()?.let { markRead(it.id) }
                     val target = resolveInitialScrollTarget(chatId, threadId)
                     val currentTarget = _uiState.value.scrollToMessageId
@@ -501,6 +605,65 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.value = _uiState.value.copy(error = it.message)
                 }
             _uiState.value = _uiState.value.copy(loading = false)
+        }
+    }
+
+    /**
+     * 未读分隔线：进入会话时按服务端的已读位置取一次「第一条未读」，之后固定不动。
+     *
+     * 这样在阅读过程中（本地已标记已读）分隔线不会追着最新消息跑；重新进入会话才重新取。
+     */
+    private fun captureUnreadDivider(chatId: String, threadId: String?, messages: List<MessageDto>) {
+        if (unreadDividerCaptured) return
+        unreadDividerCaptured = true
+        val lastRead = lastReadIdFor(chatId, threadId) ?: return
+        val firstUnread = messages.firstOrNull { compareIds(it.id, lastRead) > 0 } ?: return
+        _uiState.value = _uiState.value.copy(unreadDividerBeforeId = firstUnread.id)
+    }
+
+    private fun lastReadIdFor(chatId: String, threadId: String?): String? =
+        if (threadId.isNullOrBlank()) {
+            store.chats.value.firstOrNull { it.id == chatId }?.lastReadMessageId
+        } else {
+            store.threads.value
+                .firstOrNull { it.chatId == chatId && it.threadRootMessage?.id == threadId }
+                ?.lastReadMessageId
+        }
+
+    private fun compareIds(a: String, b: String): Int {
+        val left = a.toLongOrNull()
+        val right = b.toLongOrNull()
+        return if (left != null && right != null) left.compareTo(right) else a.compareTo(b)
+    }
+
+    /**
+     * 向下补页：把比当前窗口更新的一批消息取回来（跳进历史后再回到最新时使用）。
+     *
+     * 与 [loadOlder] 对称，优先走与游标一致的消息同步页，失败回退 REST。
+     */
+    fun loadNewer() {
+        val chatId = _chatId.value ?: return
+        val threadId = _threadId.value
+        val current = store.messages.value[store.timelineKey(chatId, threadId)].orEmpty()
+        val newest = current.lastOrNull() ?: return
+        if (_uiState.value.loadingNewer) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(loadingNewer = true)
+            runCatching {
+                syncPage(chatId, threadId, after = newest.id, max = 50)
+                    ?: api.messages(chatId = chatId, threadId = threadId, after = newest.id, max = 50)
+            }
+                .onSuccess { resp ->
+                    if (resp.messages.isNotEmpty()) {
+                        store.appendMessages(chatId, threadId, resp.messages)
+                        resp.messages.lastOrNull()?.let { markRead(it.id) }
+                    }
+                    _uiState.value = _uiState.value.copy(hasNewer = resp.newerCursor != null)
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(error = it.message)
+                }
+            _uiState.value = _uiState.value.copy(loadingNewer = false)
         }
     }
 
@@ -535,6 +698,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         chatId: String,
         threadId: String?,
         before: String? = null,
+        after: String? = null,
         around: String? = null,
         max: Int = 100,
     ): ListMessagesResponse? {
@@ -545,6 +709,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 chatId = chatId,
                 threadId = threadId,
                 before = before,
+                after = after,
                 around = around,
                 max = max,
             )?.page
@@ -922,6 +1087,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val chatId = _chatId.value ?: return
         val threadId = _threadId.value
         val current = store.messages.value[store.timelineKey(chatId, threadId)].orEmpty()
+        _uiState.value = _uiState.value.copy(highlightMessageId = messageId)
         if (current.any { it.id == messageId }) {
             _uiState.value = _uiState.value.copy(scrollToMessageId = messageId)
             return
@@ -938,8 +1104,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 .onFailure {
                     _uiState.value = _uiState.value.copy(
                         error = getString(R.string.chat_action_failed, it.message),
+                        highlightMessageId = null,
                     )
                 }
+        }
+    }
+
+    /** 高亮动画播完后清掉标记。 */
+    fun clearHighlight() {
+        if (_uiState.value.highlightMessageId != null) {
+            _uiState.value = _uiState.value.copy(highlightMessageId = null)
         }
     }
 
@@ -1518,6 +1692,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         AppGraph.conversationWatches.unwatchStateScopes(watchStatesOwner)
+        AppGraph.presence.unwatch(presenceOwner)
+        // 离开会话时推进表态游标（PWA 同样在离开时 ack），失败保留游标下次重试。
+        val chatId = _chatId.value
+        if (chatId != null) {
+            val threadId = _threadId.value
+            AppGraph.scope.launch {
+                runCatching { api.acknowledgeReactions(chatId, readThrough = null, threadId = threadId) }
+            }
+        }
         _chatId.value?.let { AppGraph.messageSync.clearPriorityChat(it) }
         super.onCleared()
     }

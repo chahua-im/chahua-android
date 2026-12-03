@@ -553,4 +553,28 @@
     <string name="chat_read_receipt_read">已讀</string>
     <string name="chat_preview_invite">[邀請]</string>
     <string name="chat_preview_forwarded">[聊天記錄]</string>
+
+    <!-- 階段 2：線上狀態與閱讀體驗 -->
+    <string name="presence_online">線上</string>
+    <string name="presence_away">離開</string>
+    <string name="presence_last_seen_just_now">剛剛上線</string>
+    <string name="presence_last_seen_minutes">最近上線於 %1$d 分鐘前</string>
+    <string name="presence_last_seen_hours">最近上線於 %1$d 小時前</string>
+    <string name="presence_last_seen_today">最近上線於今天 %1$s</string>
+    <string name="presence_last_seen_yesterday">最近上線於昨天 %1$s</string>
+    <string name="presence_last_seen_date">最近上線於 %1$s %2$s</string>
+    <string name="presence_last_seen_recently">最近上線</string>
+    <string name="presence_last_seen_within_week">1 週內上線</string>
+    <string name="presence_last_seen_within_month">1 個月內上線</string>
+    <string name="presence_last_seen_long_ago">很久沒上線</string>
+    <string name="presence_load_failed">狀態載入失敗</string>
+    <string name="presence_group_summary">%1$d 位成員，%2$d 人在線</string>
+    <string name="time_format_clock">HH:mm</string>
+    <string name="time_format_month_day">M月d日</string>
+    <string name="time_format_year_month_day">yyyy年M月d日</string>
+    <string name="conversation_unread_below">以下為未讀訊息</string>
+    <string name="conversation_load_newer">載入更新的訊息</string>
+    <string name="chat_jump_mentions">跳到下一則 @ 提及</string>
+    <string name="chat_jump_reactions">跳到下一則有表態的訊息</string>
+    <string name="voice_bar_title">語音訊息</string>
 </resources>

@@ -162,7 +162,8 @@ threadMembershipChanged` 均已进入上述处理路径。
 
 ## 10. 已知限制（留给后续阶段）
 
-- 在线状态只落数据，未发 `presence.watch`，标题状态行/群在线人数在阶段 2。
+- 在线状态只在数据层落库，UI（标题状态行 / 群在线人数 / 列表绿点 / 资料页）已在阶段 2 接入，
+  见 `docs/stage2-reading.md`。
 - 未读角标只做了数值（`unreadMentions` / `unreadReactions` 已入库），`@` / 心形角标在后续阶段。
 - 置顶事件、通知设置、发言权限、好友事件只落类型化快照，UI 在阶段 3-4 接入。
 - 渠道列表（`GET /chats/difference`）尚未接入；会话元数据仍用 REST 列表刷新

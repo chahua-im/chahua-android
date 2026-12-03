@@ -478,12 +478,43 @@ class ChatStore {
         _readReceipts.update { it + (chatId to lastReadMessageId) }
     }
 
-    fun applyPresenceSnapshot(payload: PresenceSnapshot) {
-        if (payload.users.isNotEmpty()) {
-            _userPresence.value = _userPresence.value + payload.users.associateBy { it.uid }
+    /**
+     * 应用一次 `presenceSnapshot`（绝对快照，按 [watchedUserIds] / [watchedChatIds] 过滤）。
+     *
+     * 快照只覆盖当前 watch 范围：范围外的旧条目会被丢弃，范围内的条目整体替换，
+     * 避免取消订阅后仍显示过期的在线状态。
+     */
+    fun applyPresenceSnapshot(
+        payload: PresenceSnapshot,
+        watchedUserIds: Set<Int> = payload.users.mapTo(mutableSetOf()) { it.uid },
+        watchedChatIds: Set<String> = payload.groups.mapTo(mutableSetOf()) { it.chatId },
+    ) {
+        val nextUsers = _userPresence.value.filterKeys { it in watchedUserIds }
+        val incomingUsers = payload.users
+            .filter { it.uid in watchedUserIds }
+            .associateBy { it.uid }
+        _userPresence.value = nextUsers + incomingUsers
+
+        val nextGroups = _groupPresence.value.filterKeys { it in watchedChatIds }
+        val incomingGroups = payload.groups
+            .filter { it.chatId in watchedChatIds }
+            .associateBy { it.chatId }
+        _groupPresence.value = nextGroups + incomingGroups
+    }
+
+    /** 清空在线状态（断开 / 重置 / 注销时）。 */
+    fun clearPresence() {
+        _userPresence.value = emptyMap()
+        _groupPresence.value = emptyMap()
+    }
+
+    /** 订阅范围缩小时立刻丢掉范围外的状态，避免取消订阅后仍显示过期在线标记。 */
+    fun retainPresence(watchedUserIds: Set<Int>, watchedChatIds: Set<String>) {
+        if (_userPresence.value.keys.any { it !in watchedUserIds }) {
+            _userPresence.value = _userPresence.value.filterKeys { it in watchedUserIds }
         }
-        if (payload.groups.isNotEmpty()) {
-            _groupPresence.value = _groupPresence.value + payload.groups.associateBy { it.chatId }
+        if (_groupPresence.value.keys.any { it !in watchedChatIds }) {
+            _groupPresence.value = _groupPresence.value.filterKeys { it in watchedChatIds }
         }
     }
 

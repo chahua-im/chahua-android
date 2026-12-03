@@ -2,10 +2,15 @@ package net.paigu.chahua.ui.chat.components
 
 import android.media.MediaRecorder
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -15,17 +20,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,13 +42,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.media3.common.MediaItem
-import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
 import net.paigu.chahua.R
 
 internal enum class VoicePhase {
@@ -105,40 +111,24 @@ internal fun VoiceRecordingPanel(
     }
 }
 
-/** 语音消息气泡：使用 ExoPlayer 播放音频附件。 */
-/**
- * 语音消息气泡：仿 wetty-chat-mobile 的 voicemail 播放器样式——
- * 圆形播放/暂停按钮 + 波形峰条 + 时长，不再只显示占位文字。
- */
+/** 语音消息气泡：圆形播放按钮 + 真实波形 + 时长，播放状态由 [VoicePlayback] 统一管理。 */
 @Composable
 internal fun VoiceMessageBubble(url: String?) {
     val context = LocalContext.current
-    val player = remember { ExoPlayer.Builder(context).build() }
-    var playing by remember { mutableStateOf(false) }
-    var durationMs by remember { mutableStateOf(0L) }
-
-    DisposableEffect(player) {
-        val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                playing = isPlaying
-            }
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY && durationMs == 0L) {
-                    durationMs = player.duration.coerceAtLeast(0L)
-                }
-                if (playbackState == Player.STATE_ENDED) {
-                    // 播放结束即停止，不自动回到开头
-                    playing = false
-                }
-            }
-        }
-        player.addListener(listener)
-        onDispose {
-            player.removeListener(listener)
-            player.release()
+    val playback by VoicePlayback.state.collectAsState()
+    var peaks by remember(url) { mutableStateOf(VoiceWaveforms.cached(url).orEmpty()) }
+    LaunchedEffect(url) {
+        if (url != null && peaks.isEmpty()) {
+            peaks = VoiceWaveforms.peaks(context, url)
         }
     }
+    val active = url != null && playback.url == url
+    val progress = if (active && playback.durationMs > 0L) {
+        (playback.positionMs.toFloat() / playback.durationMs).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val bars = peaks.ifEmpty { List(VoiceWaveforms.DEFAULT_BARS) { 0.12f } }
 
     Row(
         modifier = Modifier
@@ -149,16 +139,7 @@ internal fun VoiceMessageBubble(url: String?) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(
-            onClick = {
-                if (url == null) return@IconButton
-                if (player.isPlaying) {
-                    player.pause()
-                } else {
-                    player.setMediaItem(MediaItem.fromUri(url))
-                    player.prepare()
-                    player.play()
-                }
-            },
+            onClick = { url?.let { VoicePlayback.toggle(context, it) } },
             enabled = url != null,
             modifier = Modifier.size(36.dp),
         ) {
@@ -170,9 +151,13 @@ internal fun VoiceMessageBubble(url: String?) {
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    imageVector = if (active && playback.playing) {
+                        Icons.Filled.Pause
+                    } else {
+                        Icons.Filled.PlayArrow
+                    },
                     contentDescription = stringResource(
-                        if (playing) R.string.media_pause else R.string.media_play,
+                        if (active && playback.playing) R.string.media_pause else R.string.media_play,
                     ),
                     modifier = Modifier.size(18.dp),
                     tint = MaterialTheme.colorScheme.onPrimary,
@@ -180,39 +165,145 @@ internal fun VoiceMessageBubble(url: String?) {
             }
         }
         Spacer(modifier = Modifier.width(8.dp))
-        Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            VOICE_PEAKS.forEach { height ->
-                Box(
-                    modifier = Modifier
-                        .width(3.dp)
-                        .height(height.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(
-                            if (playing) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                            },
-                        ),
-                )
-            }
-        }
+        VoiceWaveform(
+            peaks = bars,
+            progress = progress,
+            onSeek = { fraction ->
+                if (active && playback.durationMs > 0L) {
+                    VoicePlayback.seekTo((fraction * playback.durationMs).toLong())
+                }
+            },
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = 2.dp),
+        )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
-            text = formatVoiceDuration(durationMs),
+            text = formatVoiceDuration(
+                if (active && playback.durationMs > 0L) playback.durationMs else 0L,
+            ),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
 
-private val VOICE_PEAKS = listOf(
-    4, 7, 10, 6, 12, 8, 14, 9, 11, 6, 13, 10, 7, 12, 8, 15, 9, 11, 6, 13, 10, 7, 12, 8,
-)
+/** 一根根竖条的波形；已播放部分用主色，未播放部分降透明度。点击可定位。 */
+@Composable
+private fun VoiceWaveform(
+    peaks: List<Float>,
+    progress: Float,
+    onSeek: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(
+        modifier = modifier
+            .height(28.dp)
+            .pointerInput(peaks) {
+                detectTapGestures { offset ->
+                    if (size.width > 0) {
+                        onSeek((offset.x / size.width).coerceIn(0f, 1f))
+                    }
+                }
+            },
+    ) {
+        val barMaxHeight = maxHeight
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            peaks.forEachIndexed { index, peak ->
+                val played = peaks.isNotEmpty() && (index + 1f) / peaks.size <= progress
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height((barMaxHeight * peak).coerceAtLeast(3.dp))
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(
+                            if (played) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                            },
+                        ),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 吸顶播放条：会话里任意时刻只有一条语音在播，即使气泡滚出屏幕也能继续控制。
+ */
+@Composable
+internal fun VoicePlaybackBar(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val playback by VoicePlayback.state.collectAsState()
+    val url = playback.url ?: return
+    val progress = if (playback.durationMs > 0L) {
+        (playback.positionMs.toFloat() / playback.durationMs).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.97f),
+        tonalElevation = 4.dp,
+        shadowElevation = 4.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = { VoicePlayback.toggle(context, url) },
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = if (playback.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = stringResource(
+                        if (playback.playing) R.string.media_pause else R.string.media_play,
+                    ),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.voice_bar_title),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                )
+            }
+            TextButton(onClick = { VoicePlayback.cycleSpeed() }) {
+                Text(formatVoiceSpeed(playback.speed))
+            }
+            IconButton(
+                onClick = { VoicePlayback.stop() },
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = stringResource(R.string.chat_close),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun formatVoiceSpeed(speed: Float): String =
+    String.format(java.util.Locale.US, "%.1fx", speed)
 
 private fun formatVoiceDuration(durationMs: Long): String {
     val totalSeconds = durationMs / 1000

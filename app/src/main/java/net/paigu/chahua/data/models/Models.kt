@@ -593,6 +593,36 @@ data class MarkReadResponse(
     val unreadCount: Long = 0,
 )
 
+/** 未读 @ 提及的消息 ID（最新在前），对应后端 `UnreadMentionIdsResponse`。 */
+@Serializable
+data class UnreadMentionIdsResponse(
+    val messageIds: List<String> = emptyList(),
+)
+
+/**
+ * 有未读表态的消息 ID（最新在前）与本次快照边界，对应后端 `UnreadReactionIdsResponse`。
+ *
+ * `readThrough` 需要在离开会话时回传给 ack 接口，把表态游标推进到这次看到的范围。
+ */
+@Serializable
+data class UnreadReactionIdsResponse(
+    val readThrough: String? = null,
+    val messageIds: List<String> = emptyList(),
+)
+
+/** 表态已读回执请求体，对应后端 `AcknowledgeReactionsBody`。 */
+@Serializable
+data class AcknowledgeReactionsBody(
+    val readThrough: String? = null,
+    val threadId: String? = null,
+)
+
+/** 表态 ack 响应：推进游标后剩余未读表态数。 */
+@Serializable
+data class UnreadReactionsAckResponse(
+    val unreadReactions: Long = 0,
+)
+
 @Serializable
 data class UnreadCountResponse(
     val unreadCount: Long = 0,

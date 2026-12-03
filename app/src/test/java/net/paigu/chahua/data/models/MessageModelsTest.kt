@@ -527,4 +527,45 @@ class MessageModelsTest {
         val text = placeholder.copy(messageType = "text")
         assertNull(text.placeholderKind)
     }
+
+    /* ---------------- 阶段 2：未读 @ / 表态 ---------------- */
+
+    @Test
+    fun decodesUnreadMentionAndReactionResponses() {
+        val mentions = json.decodeFromString(
+            UnreadMentionIdsResponse.serializer(),
+            """{"messageIds": ["11", "12"]}""",
+        )
+        assertEquals(listOf("11", "12"), mentions.messageIds)
+
+        val reactions = json.decodeFromString(
+            UnreadReactionIdsResponse.serializer(),
+            """{"readThrough": "2026-12-03T01:02:03Z", "messageIds": ["21"]}""",
+        )
+        assertEquals("2026-12-03T01:02:03Z", reactions.readThrough)
+        assertEquals(listOf("21"), reactions.messageIds)
+
+        val ack = json.decodeFromString(
+            UnreadReactionsAckResponse.serializer(),
+            """{"unreadReactions": 3}""",
+        )
+        assertEquals(3L, ack.unreadReactions)
+    }
+
+    @Test
+    fun acknowledgesReactionsWithOptionalScope() {
+        val main = json.encodeToString(
+            AcknowledgeReactionsBody.serializer(),
+            AcknowledgeReactionsBody(readThrough = "2026-12-03T01:02:03Z"),
+        )
+        assertTrue(main, main.contains("\"readThrough\":\"2026-12-03T01:02:03Z\""))
+        assertFalse(main, main.contains("threadId"))
+
+        val thread = json.encodeToString(
+            AcknowledgeReactionsBody.serializer(),
+            AcknowledgeReactionsBody(threadId = "9"),
+        )
+        assertTrue(thread, thread.contains("\"threadId\":\"9\""))
+        assertFalse(thread, thread.contains("readThrough"))
+    }
 }
