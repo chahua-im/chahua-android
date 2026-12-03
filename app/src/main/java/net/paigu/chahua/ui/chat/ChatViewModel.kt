@@ -13,10 +13,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import net.paigu.chahua.data.AppLog
 import net.paigu.chahua.data.models.MessageDto
 import net.paigu.chahua.data.models.ChatDto
 import net.paigu.chahua.data.models.MAX_BULK_DELETE_MESSAGES
@@ -52,6 +54,9 @@ import net.paigu.chahua.service.ChatMessagingService
 import net.paigu.chahua.ui.media.VideoCompressor
 import java.time.Instant
 import java.util.UUID
+
+/** 消息变化后多久写一次本地缓存（合并连续到达的消息，避免频繁 IO）。 */
+private const val CACHE_WRITE_DEBOUNCE_MS = 800L
 
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -131,6 +136,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private var messageJob: Job? = null
     private var syncEventJob: Job? = null
     private var mentionSearchJob: Job? = null
+    /** 进入会话时读取本地消息缓存（首屏秒开 / 离线可读）。 */
+    private var cacheLoadJob: Job? = null
+    /** 消息变化后防抖写入本地缓存。 */
+    private var cacheSaveJob: Job? = null
 
     /** `conversations.watchStates` 的调用方标识（页面销毁 / 切会话时释放）。 */
     private val watchStatesOwner = Any()
@@ -163,6 +172,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         initialized = true
         messageJob?.cancel()
         syncEventJob?.cancel()
+        cacheLoadJob?.cancel()
+        cacheSaveJob?.cancel()
         // 切换会话时丢弃上一个会话的已读状态与待发请求，避免串会话。
         readJob?.cancel()
         readJob = null
@@ -255,6 +266,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
             refreshPins(chatId)
         }
+        hydrateMessageCache(chatId, threadId)
         loadMessages()
         initialMessageId?.let { jumpToMessage(it) }
         // 定向通知（@ / 回复 / 表态）到达时刷新跳转目标列表。
@@ -577,6 +589,31 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             createdAt = message.sticker?.createdAt,
             isFavorited = true,
         )
+    }
+
+    /**
+     * 先用本地缓存渲染最近消息，再让网络加载覆盖窗口。
+     *
+     * 只在 store 里还没有该时间线时写入：网络返回得更快时缓存不会反向覆盖新数据。
+     * 同时启动防抖写盘，消息变化后最多 [CACHE_WRITE_DEBOUNCE_MS] 落盘一次。
+     */
+    private fun hydrateMessageCache(chatId: String, threadId: String?) {
+        val account = AppGraph.messageCacheAccount()
+        cacheLoadJob = viewModelScope.launch {
+            val cached = AppGraph.messageCache.load(account, chatId, threadId)
+            if (cached.isEmpty()) return@launch
+            val timeline = AppGraph.store.timelineKey(chatId, threadId)
+            if (!AppGraph.store.messages.value[timeline].isNullOrEmpty()) return@launch
+            AppGraph.store.setMessages(chatId, threadId, cached)
+            AppLog.d("ChatCache", "hydrated ${cached.size} cached messages for $timeline")
+        }
+        cacheSaveJob = viewModelScope.launch {
+            AppGraph.store.messagesFor(chatId, threadId).collectLatest { list ->
+                if (list.isEmpty()) return@collectLatest
+                delay(CACHE_WRITE_DEBOUNCE_MS)
+                AppGraph.messageCache.save(account, chatId, threadId, list)
+            }
+        }
     }
 
     fun loadMessages() {
@@ -1691,6 +1728,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        cacheLoadJob?.cancel()
+        cacheSaveJob?.cancel()
         AppGraph.conversationWatches.unwatchStateScopes(watchStatesOwner)
         AppGraph.presence.unwatch(presenceOwner)
         // 离开会话时推进表态游标（PWA 同样在离开时 ack），失败保留游标下次重试。

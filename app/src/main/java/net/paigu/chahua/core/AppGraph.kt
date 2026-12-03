@@ -29,6 +29,7 @@ import net.paigu.chahua.data.StickerPrecache
 import net.paigu.chahua.data.SyncManager
 import net.paigu.chahua.data.UserAgentInterceptor
 import net.paigu.chahua.data.VideoCache
+import net.paigu.chahua.data.local.MessageCacheStore
 import net.paigu.chahua.data.realtime.ConversationWatchManager
 import net.paigu.chahua.data.realtime.MessageSyncManager
 import net.paigu.chahua.data.realtime.PrefsSyncCursorStore
@@ -85,6 +86,10 @@ object AppGraph {
     lateinit var stickerPrecache: StickerPrecache
         private set
 
+    /** 会话消息的磁盘缓存（按服务器 + 账号隔离）。 */
+    lateinit var messageCache: MessageCacheStore
+        private set
+
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     fun init(application: Application) {
@@ -95,6 +100,7 @@ object AppGraph {
         api = ChatApi(apiClient, session)
         store = ChatStore()
         store.currentUid = { session.snapshot().me?.uid ?: -1 }
+        messageCache = MessageCacheStore(java.io.File(application.filesDir, "message-cache"))
         syncManager = SyncManager(api, store, scope)
         messageSync = MessageSyncManager(PrefsSyncCursorStore(application), store, scope)
         conversationWatches = ConversationWatchManager(store, scope)
@@ -113,7 +119,9 @@ object AppGraph {
                 // 不清空 store 的 sessionInvalidated 标记（engine 在回调后写入）。
                 stopMessaging(application)
                 runCatching { pushRegistration.unregister() }
+                val cacheAccount = messageCacheAccount()
                 session.clear()
+                scope.launch { messageCache.clearAccount(cacheAccount) }
                 messageSync.reset(clearPersisted = true)
                 conversationWatches.reset()
                 presence.reset()
@@ -154,6 +162,16 @@ object AppGraph {
             userAgent = application.getString(R.string.x_user_agent),
             headersFor = session::authHeadersFor,
         )
+    }
+
+    /**
+     * 消息缓存目录的账号标识：服务器 host + uid。
+     *
+     * 不含鉴权信息；同一服务器同一账号换设备仍会重新建立缓存（本地缓存不跨设备）。
+     */
+    fun messageCacheAccount(): String {
+        val snapshot = session.snapshot()
+        return "${net.paigu.chahua.data.Diagnostics.hostOf(snapshot.serverUrl)}-${snapshot.me?.uid ?: -1}"
     }
 
     /** 启动后台消息 Service（前台服务，负责 WebSocket 收发与推送通知）。 */
