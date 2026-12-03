@@ -44,8 +44,7 @@ object MessageLinks {
         DeepLinks.parseAppLink(rawUrl) as? DeepLinkTarget.Chat
 
     /** 解析邀请链接 / 裸邀请码，返回邀请码。 */
-    fun parseInvite(rawUrl: String?): String? =
-        (DeepLinks.parseAppLink(rawUrl) as? DeepLinkTarget.Invite)?.code
+    fun parseInvite(rawUrl: String?): String? = DeepLinks.parseInviteCode(rawUrl)
 
     /** 生成消息永久链接（页面域 + `/m/{encoded}`）；id 非数字时返回 null。 */
     fun permalink(chatId: String, messageId: String): String? =
