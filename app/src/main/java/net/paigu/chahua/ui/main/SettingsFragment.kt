@@ -262,7 +262,10 @@ private fun SettingsScreen(
     var selectedPackId by rememberSaveable { mutableStateOf<String?>(null) }
     var notificationCategory by rememberSaveable { mutableStateOf(NotificationCategory.GROUP) }
 
-    val page = remember(pageName) { SettingsPage.valueOf(pageName) }
+    // 页面名来自 rememberSaveable：升级后枚举项可能变化，未知值回落到主页而不是崩溃。
+    val page = remember(pageName) {
+        runCatching { SettingsPage.valueOf(pageName) }.getOrDefault(SettingsPage.HOME)
+    }
     // BackHandler 的回调可能捕获到旧的一次组合，这里始终读取最新页面状态。
     val currentPage by rememberUpdatedState(page)
 
