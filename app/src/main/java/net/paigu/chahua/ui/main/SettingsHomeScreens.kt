@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Palette
@@ -149,6 +150,7 @@ internal fun HomeScreen(
     onOpenStickers: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenFriendVerification: () -> Unit,
+    onOpenPrivacy: () -> Unit,
     onOpenDeveloper: () -> Unit,
     onRevealDeveloper: () -> Unit,
     onLogout: () -> Unit,
@@ -230,6 +232,12 @@ internal fun HomeScreen(
                     icon = Icons.Filled.PersonAdd,
                     title = stringResource(R.string.settings_friend_verification),
                     onClick = onOpenFriendVerification,
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                SettingsEntryRow(
+                    icon = Icons.Filled.Lock,
+                    title = stringResource(R.string.settings_privacy),
+                    onClick = onOpenPrivacy,
                 )
                 if (developerEnabled) {
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))

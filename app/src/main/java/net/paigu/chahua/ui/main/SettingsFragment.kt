@@ -154,6 +154,7 @@ class SettingsFragment : Fragment() {
     private val viewModel: SettingsViewModel by viewModels()
     private val stickersViewModel: StickersViewModel by viewModels()
     private val savedMessagesViewModel: SavedMessagesViewModel by viewModels()
+    private val privacyViewModel: PrivacyViewModel by viewModels()
 
     override fun onCreateView(
         inflater: android.view.LayoutInflater,
@@ -176,6 +177,7 @@ class SettingsFragment : Fragment() {
                             viewModel = viewModel,
                             stickersViewModel = stickersViewModel,
                             savedMessagesViewModel = savedMessagesViewModel,
+                            privacyViewModel = privacyViewModel,
                             onLoggedOut = {
                                 startActivity(
                                     Intent(requireContext(), AuthActivity::class.java).addFlags(
@@ -217,6 +219,10 @@ private enum class SettingsPage(val titleRes: Int) {
     STICKER_PACK(R.string.settings_emoji_stickers),
     NOTIFICATIONS(R.string.settings_notifications),
     FRIEND_VERIFICATION(R.string.settings_friend_verification),
+    PRIVACY(R.string.settings_privacy),
+    BLOCKED_USERS(R.string.privacy_blocked_users),
+    PRESENCE(R.string.privacy_presence),
+    READ_RECEIPTS(R.string.privacy_receipts_title),
     DEVELOPER(R.string.settings_developer),
 }
 
@@ -225,6 +231,7 @@ private fun SettingsScreen(
     viewModel: SettingsViewModel,
     stickersViewModel: StickersViewModel,
     savedMessagesViewModel: SavedMessagesViewModel,
+    privacyViewModel: PrivacyViewModel,
     onLoggedOut: () -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -258,7 +265,11 @@ private fun SettingsScreen(
             SettingsPage.STICKERS,
             SettingsPage.NOTIFICATIONS,
             SettingsPage.FRIEND_VERIFICATION,
+            SettingsPage.PRIVACY,
             SettingsPage.DEVELOPER -> navigate(SettingsPage.HOME)
+            SettingsPage.BLOCKED_USERS,
+            SettingsPage.PRESENCE,
+            SettingsPage.READ_RECEIPTS -> navigate(SettingsPage.PRIVACY)
             SettingsPage.CACHE,
             SettingsPage.LANGUAGE -> navigate(SettingsPage.GENERAL)
             SettingsPage.STICKER_PACK -> {
@@ -294,6 +305,7 @@ private fun SettingsScreen(
             onOpenStickers = { navigate(SettingsPage.STICKERS) },
             onOpenNotifications = { navigate(SettingsPage.NOTIFICATIONS) },
             onOpenFriendVerification = { navigate(SettingsPage.FRIEND_VERIFICATION) },
+            onOpenPrivacy = { navigate(SettingsPage.PRIVACY) },
             onOpenDeveloper = { navigate(SettingsPage.DEVELOPER) },
             onRevealDeveloper = { viewModel.setDeveloperEnabled(true) },
             onLogout = viewModel::logout,
@@ -410,6 +422,26 @@ private fun SettingsScreen(
         SettingsPage.FRIEND_VERIFICATION -> FriendVerificationScreen(
             viewModel = viewModel,
             onBack = { navigate(SettingsPage.HOME) },
+        )
+        SettingsPage.PRIVACY -> PrivacyScreen(
+            viewModel = privacyViewModel,
+            onOpenBlocks = { navigate(SettingsPage.BLOCKED_USERS) },
+            onOpenFriendVerification = { navigate(SettingsPage.FRIEND_VERIFICATION) },
+            onOpenPresence = { navigate(SettingsPage.PRESENCE) },
+            onOpenReceipts = { navigate(SettingsPage.READ_RECEIPTS) },
+            onBack = { navigate(SettingsPage.HOME) },
+        )
+        SettingsPage.BLOCKED_USERS -> BlockedUsersScreen(
+            viewModel = privacyViewModel,
+            onBack = { navigate(SettingsPage.PRIVACY) },
+        )
+        SettingsPage.PRESENCE -> PresenceSettingsScreen(
+            viewModel = privacyViewModel,
+            onBack = { navigate(SettingsPage.PRIVACY) },
+        )
+        SettingsPage.READ_RECEIPTS -> ReadReceiptSettingsScreen(
+            viewModel = privacyViewModel,
+            onBack = { navigate(SettingsPage.PRIVACY) },
         )
         SettingsPage.DEVELOPER -> DeveloperScreen(
             viewModel = viewModel,

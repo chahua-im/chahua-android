@@ -577,4 +577,40 @@
     <string name="chat_jump_mentions">跳到下一則 @ 提及</string>
     <string name="chat_jump_reactions">跳到下一則有表態的訊息</string>
     <string name="voice_bar_title">語音訊息</string>
+
+    <!-- 階段 3：隱私 / 通知 / 聊天偏好 / 進階 / 貼圖 -->
+    <string name="settings_privacy">隱私</string>
+    <string name="privacy_blocked_users">已封鎖</string>
+    <string name="privacy_blocked_count">%1$d 人</string>
+    <string name="privacy_none">無</string>
+    <string name="privacy_load_failed">載入失敗</string>
+    <string name="privacy_blocks_load_failed">封鎖清單載入失敗</string>
+    <string name="privacy_presence">上線狀態</string>
+    <string name="privacy_presence_everyone">所有人</string>
+    <string name="privacy_presence_friends">僅好友</string>
+    <string name="privacy_presence_nobody">沒有人</string>
+    <string name="privacy_presence_note">這條規則對雙方同時生效：不在你可見範圍內的人，你也看不到對方的上線狀態。</string>
+    <string name="privacy_receipts_title">已讀回執</string>
+    <string name="privacy_receipts_on">開啟</string>
+    <string name="privacy_receipts_off">關閉</string>
+    <string name="privacy_receipts_note">已讀回執只作用於私聊。關閉後，你也看不到對方的已讀狀態。</string>
+    <string name="privacy_exception_count">%1$d 條例外</string>
+    <string name="privacy_unblock">解除</string>
+    <string name="privacy_unblocked">已解除封鎖</string>
+    <string name="privacy_save_failed">儲存失敗：%1$s</string>
+    <string name="privacy_exceptions_title">例外</string>
+    <string name="privacy_exceptions_add">新增例外</string>
+    <string name="privacy_exceptions_search">搜尋好友</string>
+    <string name="privacy_exceptions_share">對該好友分享</string>
+    <string name="privacy_exceptions_hide">對該好友隱藏</string>
+    <string name="privacy_exceptions_remove">刪除例外</string>
+    <string name="privacy_exceptions_empty">還沒有例外</string>
+    <string name="privacy_exceptions_added">已新增</string>
+    <string name="privacy_exceptions_no_friends">沒有符合的好友</string>
+    <string name="privacy_exceptions_load_failed">例外清單載入失敗</string>
+    <string name="privacy_exceptions_friends_load_failed">好友清單載入失敗</string>
+    <string name="privacy_exceptions_clear">清除全部例外</string>
+    <string name="privacy_exceptions_clear_title">清除全部例外？</string>
+    <string name="privacy_exceptions_clear_message">所有人都會重新跟隨全域設定。</string>
+    <string name="privacy_exceptions_edit_hint">選擇對這個好友的處理方式。</string>
 </resources>

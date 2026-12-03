@@ -579,4 +579,40 @@
     <string name="chat_jump_mentions">Jump to next mention</string>
     <string name="chat_jump_reactions">Jump to next message with reactions</string>
     <string name="voice_bar_title">Voice message</string>
+
+    <!-- Stage 3: privacy / notifications / chat preferences / advanced / stickers -->
+    <string name="settings_privacy">Privacy</string>
+    <string name="privacy_blocked_users">Blocked users</string>
+    <string name="privacy_blocked_count">%1$d blocked</string>
+    <string name="privacy_none">None</string>
+    <string name="privacy_load_failed">Couldn\'t load</string>
+    <string name="privacy_blocks_load_failed">Couldn\'t load blocked users</string>
+    <string name="privacy_presence">Online status</string>
+    <string name="privacy_presence_everyone">Everyone</string>
+    <string name="privacy_presence_friends">Friends only</string>
+    <string name="privacy_presence_nobody">Nobody</string>
+    <string name="privacy_presence_note">The same rule applies to you: people outside your chosen audience also stay invisible to you.</string>
+    <string name="privacy_receipts_title">Read receipts</string>
+    <string name="privacy_receipts_on">On</string>
+    <string name="privacy_receipts_off">Off</string>
+    <string name="privacy_receipts_note">Read receipts only apply to direct chats. Turning them off also hides other people\'s receipts from you.</string>
+    <string name="privacy_exception_count">%1$d exception(s)</string>
+    <string name="privacy_unblock">Unblock</string>
+    <string name="privacy_unblocked">Unblocked</string>
+    <string name="privacy_save_failed">Save failed: %1$s</string>
+    <string name="privacy_exceptions_title">Exceptions</string>
+    <string name="privacy_exceptions_add">Add exception</string>
+    <string name="privacy_exceptions_search">Search friends</string>
+    <string name="privacy_exceptions_share">Share with this friend</string>
+    <string name="privacy_exceptions_hide">Hide from this friend</string>
+    <string name="privacy_exceptions_remove">Remove exception</string>
+    <string name="privacy_exceptions_empty">No exceptions</string>
+    <string name="privacy_exceptions_added">Added</string>
+    <string name="privacy_exceptions_no_friends">No matching friends</string>
+    <string name="privacy_exceptions_load_failed">Couldn\'t load exceptions</string>
+    <string name="privacy_exceptions_friends_load_failed">Couldn\'t load friends</string>
+    <string name="privacy_exceptions_clear">Clear all exceptions</string>
+    <string name="privacy_exceptions_clear_title">Clear all exceptions?</string>
+    <string name="privacy_exceptions_clear_message">Everyone will follow the global setting again.</string>
+    <string name="privacy_exceptions_edit_hint">Choose how this friend is treated.</string>
 </resources>
