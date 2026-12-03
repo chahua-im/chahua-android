@@ -34,28 +34,12 @@ internal fun StartupDialogHost(
     when (dialog) {
         is StartupDialog.Update -> {
             val result = dialog.result
-            AlertDialog(
-                onDismissRequest = onDismiss,
-                title = {
-                    Text(stringResource(R.string.update_available_title, result.latestVersion))
-                },
-                text = {
-                    Text(
-                        result.releaseNotes.ifBlank {
-                            stringResource(R.string.update_release_notes_empty)
-                        },
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = { onDownload(result.downloadUrl) }) {
-                        Text(stringResource(R.string.update_download))
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.update_later))
-                    }
-                },
+            UpdateChangelogDialog(
+                title = stringResource(R.string.update_available_title, result.latestVersion),
+                releaseNotes = result.releaseNotes,
+                downloadLabel = stringResource(R.string.update_download),
+                onDownload = { onDownload(result.downloadUrl) },
+                onDismiss = onDismiss,
             )
         }
         StartupDialog.Battery -> {
