@@ -157,6 +157,7 @@ class SettingsFragment : Fragment() {
     private val privacyViewModel: PrivacyViewModel by viewModels()
     private val notificationSettingsViewModel: NotificationSettingsViewModel by viewModels()
     private val chatSettingsViewModel: ChatSettingsViewModel by viewModels()
+    private val stickerDiscoveryViewModel: StickerDiscoveryViewModel by viewModels()
 
     override fun onCreateView(
         inflater: android.view.LayoutInflater,
@@ -182,6 +183,7 @@ class SettingsFragment : Fragment() {
                             privacyViewModel = privacyViewModel,
                             notificationSettingsViewModel = notificationSettingsViewModel,
                             chatSettingsViewModel = chatSettingsViewModel,
+                            stickerDiscoveryViewModel = stickerDiscoveryViewModel,
                             onLoggedOut = {
                                 startActivity(
                                     Intent(requireContext(), AuthActivity::class.java).addFlags(
@@ -222,6 +224,7 @@ private enum class SettingsPage(val titleRes: Int) {
     APPEARANCE(R.string.settings_appearance),
     STICKERS(R.string.settings_emoji_stickers),
     STICKER_PACK(R.string.settings_emoji_stickers),
+    STICKER_DISCOVERY(R.string.sticker_discovery_title),
     NOTIFICATIONS(R.string.settings_notifications),
     FRIEND_VERIFICATION(R.string.settings_friend_verification),
     NOTIFICATION_CATEGORY(R.string.settings_notifications),
@@ -241,6 +244,7 @@ private fun SettingsScreen(
     privacyViewModel: PrivacyViewModel,
     notificationSettingsViewModel: NotificationSettingsViewModel,
     chatSettingsViewModel: ChatSettingsViewModel,
+    stickerDiscoveryViewModel: StickerDiscoveryViewModel,
     onLoggedOut: () -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -289,6 +293,7 @@ private fun SettingsScreen(
                 selectedPackId = null
                 navigate(SettingsPage.STICKERS)
             }
+            SettingsPage.STICKER_DISCOVERY -> navigate(SettingsPage.STICKERS)
             SettingsPage.HOME -> Unit
         }
     }
@@ -414,6 +419,7 @@ private fun SettingsScreen(
                 selectedPackId = packId
                 navigate(SettingsPage.STICKER_PACK)
             },
+            onOpenDiscovery = { navigate(SettingsPage.STICKER_DISCOVERY) },
         )
         SettingsPage.STICKER_PACK -> {
             val packId = selectedPackId
@@ -431,6 +437,14 @@ private fun SettingsScreen(
                 )
             }
         }
+        SettingsPage.STICKER_DISCOVERY -> StickerDiscoveryScreen(
+            viewModel = stickerDiscoveryViewModel,
+            onOpenPack = { packId ->
+                selectedPackId = packId
+                navigate(SettingsPage.STICKER_PACK)
+            },
+            onBack = { navigate(SettingsPage.STICKERS) },
+        )
         SettingsPage.NOTIFICATIONS -> NotificationsScreen(
             settings = settings,
             notificationViewModel = notificationSettingsViewModel,

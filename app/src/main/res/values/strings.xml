@@ -664,4 +664,44 @@
     <string name="advanced_copy_diagnostics_desc">Version, device, server host, connection and push state — no credentials or message content.</string>
     <string name="advanced_diagnostics_note">Diagnostics never include your JWT, push token, message text or contacts.</string>
     <string name="advanced_copied">Diagnostics copied</string>
+
+    <!-- Stage 3: sticker discovery, pack management and save-from-message -->
+    <string name="settings_save_short">Save</string>
+    <string name="settings_pack_reorder">Drag to reorder</string>
+    <string name="settings_pack_manage">Manage pack</string>
+    <string name="settings_pack_edit_info">Edit name and description</string>
+    <string name="settings_pack_make_public">Make public</string>
+    <string name="settings_pack_make_private">Make private</string>
+    <string name="settings_pack_make_public_title">Make this pack public?</string>
+    <string name="settings_pack_make_private_title">Make this pack private?</string>
+    <string name="settings_pack_public_warning">Public packs appear in sticker discovery and can be subscribed by anyone.</string>
+    <string name="settings_pack_private_warning">Private packs disappear from discovery. Existing subscribers keep the pack, but new people cannot find it.</string>
+    <string name="settings_pack_delete">Delete pack</string>
+    <string name="settings_pack_delete_title">Delete this pack?</string>
+    <string name="settings_pack_delete_warning">The pack and all its stickers are removed for every subscriber. This cannot be undone.</string>
+
+    <string name="sticker_discovery_title">Discover stickers</string>
+    <string name="sticker_discovery_search">Search sticker packs</string>
+    <string name="sticker_discovery_trending">Trending</string>
+    <string name="sticker_discovery_popular">Popular</string>
+    <string name="sticker_discovery_subscribe">Subscribe</string>
+    <string name="sticker_discovery_subscribed">Subscribed</string>
+    <string name="sticker_discovery_subscribe_failed">Subscribe failed</string>
+    <string name="sticker_discovery_load_failed">Couldn\'t load sticker packs</string>
+    <string name="sticker_discovery_empty">No packs match your search</string>
+    <string name="sticker_discovery_no_packs">No public sticker packs yet</string>
+    <string name="sticker_create_pack">New sticker pack</string>
+    <string name="sticker_create_failed">Create failed: %1$s</string>
+    <string name="sticker_pack_description">Description (optional)</string>
+    <string name="sticker_pack_visibility">Who can find this pack</string>
+    <string name="sticker_pack_public">Public</string>
+    <string name="sticker_pack_private">Private</string>
+    <string name="sticker_count">%1$d stickers</string>
+    <string name="sticker_recent_subscribers">%1$d subscribers recently</string>
+    <string name="sticker_subscribers">%1$d subscribers</string>
+    <string name="sticker_load_more">Load more</string>
+    <string name="sticker_needs_realtime">Saving from a message needs the realtime connection; try again in a moment.</string>
+    <string name="sticker_pick_pack">Add to pack</string>
+    <string name="sticker_new_pack">New pack</string>
+    <string name="chat_save_as_sticker">Save as sticker</string>
 </resources>

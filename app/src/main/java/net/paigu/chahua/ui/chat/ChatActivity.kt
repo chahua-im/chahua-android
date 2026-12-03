@@ -251,6 +251,7 @@ private const val MAX_AUTO_PRECACHE_BYTES = 100L * 1024 * 1024
 class ChatActivity : ComponentActivity() {
 
     private val viewModel: ChatViewModel by viewModels()
+    private val stickersViewModel: net.paigu.chahua.ui.main.StickersViewModel by viewModels()
     private val groupInfoLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
@@ -320,6 +321,7 @@ class ChatActivity : ComponentActivity() {
             ChahuaTheme {
                 ChatScreen(
                     viewModel = viewModel,
+                    stickersViewModel = stickersViewModel,
                     chatId = chatId,
                     threadId = threadId,
                     onBack = if (embedded) null else ({ finishToHome() }),
@@ -372,6 +374,7 @@ class ChatActivity : ComponentActivity() {
 @Composable
 internal fun ChatScreen(
     viewModel: ChatViewModel,
+    stickersViewModel: net.paigu.chahua.ui.main.StickersViewModel,
     chatId: String,
     threadId: String? = null,
     onBack: (() -> Unit)?,
@@ -461,6 +464,7 @@ internal fun ChatScreen(
     }
     var editingMessage by remember { mutableStateOf<MessageDto?>(null) }
     var profileUser by remember { mutableStateOf<UserDto?>(null) }
+    var stickerSource by remember { mutableStateOf<MessageDto?>(null) }
     var profileFriendStatus by remember { mutableStateOf<Boolean?>(null) }
     var showAddFriendSheet by remember { mutableStateOf(false) }
     var reactionDetailsMessage by remember { mutableStateOf<MessageDto?>(null) }
@@ -1525,6 +1529,7 @@ internal fun ChatScreen(
                                         },
                                     )
                                 },
+                                onSaveAsSticker = { stickerSource = item.message },
                                 onFavoriteSticker = { favorite ->
                                     item.message.sticker?.id?.let { stickerId ->
                                         viewModel.setStickerFavorite(
@@ -1774,6 +1779,14 @@ internal fun ChatScreen(
                     Text(stringResource(R.string.chat_video_no_compress))
                 }
             },
+        )
+    }
+
+    stickerSource?.let { message ->
+        SaveAsStickerDialog(
+            message = message,
+            stickersViewModel = stickersViewModel,
+            onDismiss = { stickerSource = null },
         )
     }
 

@@ -662,4 +662,44 @@
     <string name="advanced_copy_diagnostics_desc">版本、设备、服务器地址、连接与推送状态；不含凭据和消息内容。</string>
     <string name="advanced_diagnostics_note">诊断不会包含 JWT、推送令牌、消息文本或联系人。</string>
     <string name="advanced_copied">诊断信息已复制</string>
+
+    <!-- 阶段 3：贴纸发现、贴纸包管理与从消息存为贴纸 -->
+    <string name="settings_save_short">保存</string>
+    <string name="settings_pack_reorder">长按拖动排序</string>
+    <string name="settings_pack_manage">管理贴纸包</string>
+    <string name="settings_pack_edit_info">修改名称与简介</string>
+    <string name="settings_pack_make_public">改为公开</string>
+    <string name="settings_pack_make_private">改为私有</string>
+    <string name="settings_pack_make_public_title">改为公开贴纸包？</string>
+    <string name="settings_pack_make_private_title">改为私有贴纸包？</string>
+    <string name="settings_pack_public_warning">公开贴纸包会出现在贴纸发现页，任何人都可以订阅。</string>
+    <string name="settings_pack_private_warning">私有贴纸包会从发现页消失。已订阅的人仍保留，但新用户无法找到。</string>
+    <string name="settings_pack_delete">删除贴纸包</string>
+    <string name="settings_pack_delete_title">删除这个贴纸包？</string>
+    <string name="settings_pack_delete_warning">贴纸包及其中所有贴纸会从每位订阅者的列表里移除，且无法恢复。</string>
+
+    <string name="sticker_discovery_title">发现贴纸包</string>
+    <string name="sticker_discovery_search">搜索贴纸包</string>
+    <string name="sticker_discovery_trending">热门</string>
+    <string name="sticker_discovery_popular">最多订阅</string>
+    <string name="sticker_discovery_subscribe">订阅</string>
+    <string name="sticker_discovery_subscribed">已订阅</string>
+    <string name="sticker_discovery_subscribe_failed">订阅失败</string>
+    <string name="sticker_discovery_load_failed">贴纸包加载失败</string>
+    <string name="sticker_discovery_empty">没有匹配的贴纸包</string>
+    <string name="sticker_discovery_no_packs">还没有公开贴纸包</string>
+    <string name="sticker_create_pack">新建贴纸包</string>
+    <string name="sticker_create_failed">创建失败：%1$s</string>
+    <string name="sticker_pack_description">简介（可选）</string>
+    <string name="sticker_pack_visibility">谁可以找到这个贴纸包</string>
+    <string name="sticker_pack_public">公开</string>
+    <string name="sticker_pack_private">私有</string>
+    <string name="sticker_count">%1$d 张贴纸</string>
+    <string name="sticker_recent_subscribers">近期 %1$d 人订阅</string>
+    <string name="sticker_subscribers">%1$d 人订阅</string>
+    <string name="sticker_load_more">加载更多</string>
+    <string name="sticker_needs_realtime">从消息存为贴纸需要实时连接，请稍后重试。</string>
+    <string name="sticker_pick_pack">添加到贴纸包</string>
+    <string name="sticker_new_pack">新建贴纸包</string>
+    <string name="chat_save_as_sticker">存为贴纸</string>
 </resources>

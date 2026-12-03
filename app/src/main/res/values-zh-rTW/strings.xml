@@ -662,4 +662,44 @@
     <string name="advanced_copy_diagnostics_desc">版本、裝置、伺服器位址、連線與推送狀態；不含憑證和訊息內容。</string>
     <string name="advanced_diagnostics_note">診斷不會包含 JWT、推送權杖、訊息文字或聯絡人。</string>
     <string name="advanced_copied">診斷資訊已複製</string>
+
+    <!-- 階段 3：貼圖發現、貼圖包管理與從訊息存為貼圖 -->
+    <string name="settings_save_short">儲存</string>
+    <string name="settings_pack_reorder">長按拖曳排序</string>
+    <string name="settings_pack_manage">管理貼圖包</string>
+    <string name="settings_pack_edit_info">修改名稱與簡介</string>
+    <string name="settings_pack_make_public">改為公開</string>
+    <string name="settings_pack_make_private">改為私有</string>
+    <string name="settings_pack_make_public_title">改為公開貼圖包？</string>
+    <string name="settings_pack_make_private_title">改為私有貼圖包？</string>
+    <string name="settings_pack_public_warning">公開貼圖包會出現在貼圖發現頁，任何人都可以訂閱。</string>
+    <string name="settings_pack_private_warning">私有貼圖包會從發現頁消失。已訂閱的人仍保留，但新使用者無法找到。</string>
+    <string name="settings_pack_delete">刪除貼圖包</string>
+    <string name="settings_pack_delete_title">刪除這個貼圖包？</string>
+    <string name="settings_pack_delete_warning">貼圖包及其中所有貼圖會從每位訂閱者的清單移除，且無法復原。</string>
+
+    <string name="sticker_discovery_title">發現貼圖包</string>
+    <string name="sticker_discovery_search">搜尋貼圖包</string>
+    <string name="sticker_discovery_trending">熱門</string>
+    <string name="sticker_discovery_popular">最多訂閱</string>
+    <string name="sticker_discovery_subscribe">訂閱</string>
+    <string name="sticker_discovery_subscribed">已訂閱</string>
+    <string name="sticker_discovery_subscribe_failed">訂閱失敗</string>
+    <string name="sticker_discovery_load_failed">貼圖包載入失敗</string>
+    <string name="sticker_discovery_empty">沒有符合的貼圖包</string>
+    <string name="sticker_discovery_no_packs">還沒有公開貼圖包</string>
+    <string name="sticker_create_pack">新增貼圖包</string>
+    <string name="sticker_create_failed">建立失敗：%1$s</string>
+    <string name="sticker_pack_description">簡介（選填）</string>
+    <string name="sticker_pack_visibility">誰可以找到這個貼圖包</string>
+    <string name="sticker_pack_public">公開</string>
+    <string name="sticker_pack_private">私有</string>
+    <string name="sticker_count">%1$d 張貼圖</string>
+    <string name="sticker_recent_subscribers">近期 %1$d 人訂閱</string>
+    <string name="sticker_subscribers">%1$d 人訂閱</string>
+    <string name="sticker_load_more">載入更多</string>
+    <string name="sticker_needs_realtime">從訊息存為貼圖需要即時連線，請稍後再試。</string>
+    <string name="sticker_pick_pack">加入貼圖包</string>
+    <string name="sticker_new_pack">新增貼圖包</string>
+    <string name="chat_save_as_sticker">存為貼圖</string>
 </resources>
