@@ -353,6 +353,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { AppGraph.settings.setShowAvatarsInMessages(enabled) }
     }
 
+    fun setCompressImages(enabled: Boolean) {
+        viewModelScope.launch { AppGraph.settings.setCompressImages(enabled) }
+    }
+
     fun setPinnedReactions(reactions: List<String>) {
         viewModelScope.launch { AppGraph.settings.setPinnedReactions(reactions) }
     }

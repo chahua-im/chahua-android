@@ -127,6 +127,14 @@
     <string name="invite_sent">邀请已发送</string>
     <string name="invite_created">邀请码已创建</string>
     <string name="member_actions">成员操作</string>
+    <string name="chat_discard_title">丢弃未发送的修改？</string>
+    <string name="chat_discard_message">已添加的附件与正在编辑的消息会丢失；输入的文字会作为草稿保留。</string>
+    <string name="chat_discard_action">丢弃</string>
+    <string name="chat_send_failed_short">发送失败</string>
+    <string name="chat_uploading_percent">上传中 %1$d%%</string>
+    <string name="chat_share_to_app">分享到其它应用</string>
+    <string name="chat_compress_images">发送前压缩图片</string>
+    <string name="chat_compress_images_desc">大图会先缩小并转成 WebP 再上传，节省流量；动图保持原样。</string>
     <string name="settings_developer">开发者设置</string>
     <string name="settings_developer_hint">开发者设置已开启</string>
     <string name="settings_dev_revealed">开发者设置已开启</string>

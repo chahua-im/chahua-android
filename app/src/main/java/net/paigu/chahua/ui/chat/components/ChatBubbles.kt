@@ -43,7 +43,9 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Send
@@ -417,8 +419,26 @@ internal fun MessageBubble(
                     fun mediaViewerItems() = mediaAttachments.map {
                         MediaViewerItem(it.url, it.kind, it.fileName)
                     }
+                    // 两张以上图片/视频走相册方格；单张仍按原尺寸展示。
+                    val visualAttachments = message.attachments.filter {
+                        it.kind.startsWith("image") || it.kind.startsWith("video")
+                    }
+                    if (visualAttachments.size >= 2) {
+                        MediaAlbumGrid(
+                            attachments = visualAttachments,
+                            onClick = { attachment ->
+                                val index = mediaAttachments
+                                    .indexOfFirst { it.id == attachment.id }
+                                    .coerceAtLeast(0)
+                                onOpenMedia(mediaViewerItems(), index)
+                            },
+                        )
+                    }
                     message.attachments.forEach { attachment ->
                         when {
+                            visualAttachments.size >= 2 &&
+                                (attachment.kind.startsWith("image") ||
+                                    attachment.kind.startsWith("video")) -> Unit
                             attachment.kind.startsWith("audio") -> Unit
                             attachment.kind.startsWith("image") -> {
                                 AuthAsyncImage(
@@ -677,6 +697,19 @@ internal fun MessageBubble(
                                         ),
                                     )
                                 }
+                                // 分享到其它应用：正文 + 站内永久链接（调用方负责具体实现）。
+                                onShareMessage?.let { share ->
+                                    add(
+                                        MessageActionItem(
+                                            label = stringResource(R.string.chat_share_to_app),
+                                            icon = Icons.Filled.Share,
+                                            onClick = {
+                                                menuExpanded = false
+                                                share(message)
+                                            },
+                                        ),
+                                    )
+                                }
                                 if (canPin) {
                                     add(
                                         MessageActionItem(
@@ -837,6 +870,8 @@ internal fun PendingBubble(
     myUid: Int,
     showAvatar: Boolean,
     onAvatarClick: (UserDto) -> Unit,
+    onRetry: (String) -> Unit,
+    onCancel: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -928,14 +963,66 @@ internal fun PendingBubble(
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                if (pending.failed) {
+                    Icon(
+                        Icons.Filled.ErrorOutline,
+                        contentDescription = stringResource(R.string.chat_send_failed_short),
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                } else if (pending.uploading && pending.uploadProgress != null) {
+                    // 有进度就画确定进度环，否则保持转圈。
+                    CircularProgressIndicator(
+                        progress = { pending.uploadProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    )
+                } else {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                }
             }
-            Text(
-                text = stringResource(R.string.chat_sending),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.sp,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = when {
+                        pending.failed -> pending.error
+                            ?: stringResource(R.string.chat_send_failed_short)
+                        pending.uploading -> stringResource(
+                            R.string.chat_uploading_percent,
+                            ((pending.uploadProgress ?: 0f) * 100).toInt(),
+                        )
+                        else -> stringResource(R.string.chat_sending)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (pending.failed) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    fontSize = 10.sp,
+                    maxLines = 2,
+                )
+                if (pending.failed) {
+                    Text(
+                        text = stringResource(R.string.retry),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .clickable { onRetry(pending.clientGeneratedId) }
+                            .padding(start = 8.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.chat_recall),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .clickable { onCancel(pending.clientGeneratedId) }
+                            .padding(start = 8.dp),
+                    )
+                }
+            }
         }
         if (showAvatar) {
             Spacer(modifier = Modifier.width(8.dp))

@@ -22,6 +22,20 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
     name = "chahua_settings",
 )
 
+/**
+ * 会话草稿的完整快照：正文 + 回复目标 + 保存时间。
+ *
+ * 回复目标只存消息 ID：恢复草稿时消息可能不在当前窗口里，UI 层按已加载消息尽力还原。
+ */
+@kotlinx.serialization.Serializable
+data class ChatDraftState(
+    val text: String = "",
+    val replyToId: String? = null,
+    val savedAt: Long = 0L,
+) {
+    val isEmpty: Boolean get() = text.isBlank() && replyToId == null
+}
+
 enum class AppLanguage(val code: String, val displayNameRes: Int) {
     SYSTEM("", net.paigu.chahua.R.string.settings_language_system),
     ZH_CN("zh-CN", net.paigu.chahua.R.string.settings_language_simplified),
@@ -136,6 +150,8 @@ data class AppSettings(
      * 诊断内容会出现在开发者菜单的日志查看器里，方便用户复制给开发者排查。
      */
     val showDiagnosticsOnError: Boolean = false,
+    /** 发送前压缩图片（大图缩放并转 WebP；动图不压）。 */
+    val compressImages: Boolean = true,
 ) {
     /** 快捷表情条：设置里钉住的优先，其余取最近用过的，最多 [MAX_PINNED_REACTIONS] 个。 */
     fun quickReactionEmojis(): List<String> =
@@ -181,6 +197,7 @@ class SettingsManager(context: Context) {
         val PUSH_METHOD = stringPreferencesKey("push_method")
         val VOICE_PLAYBACK_SPEED = stringPreferencesKey("voice_playback_speed")
         val SHOW_DIAGNOSTICS_ON_ERROR = booleanPreferencesKey("show_diagnostics_on_error")
+        val COMPRESS_IMAGES = booleanPreferencesKey("compress_images")
     }
 
     private companion object {
@@ -216,6 +233,7 @@ class SettingsManager(context: Context) {
             showUidInChat = p[Keys.SHOW_UID_IN_CHAT] ?: false,
             showLatency = p[Keys.SHOW_LATENCY] ?: false,
             showAvatarsInMessages = p[Keys.SHOW_AVATARS_IN_MESSAGES] ?: true,
+            compressImages = p[Keys.COMPRESS_IMAGES] ?: true,
             pinnedReactions = normalizePinnedReactions(
                 decodeList(p[Keys.PINNED_REACTIONS]) ?: DEFAULT_PINNED_REACTIONS,
             ),
@@ -245,23 +263,61 @@ class SettingsManager(context: Context) {
 
     suspend fun current(): AppSettings = settingsState.first()
 
-    /** 会话输入草稿（按 chatId|threadId 存储）。 */
-    suspend fun saveChatDraft(chatId: String, threadId: String?, text: String) {
+    /**
+     * 会话输入草稿。
+     *
+     * 存储键带上「服务器 host + 账号 uid」，同一设备切换账号不会看到上一个账号的草稿；
+     * 值里除正文外还保留回复目标与被保存的时间。
+     */
+    suspend fun saveChatDraft(
+        chatId: String,
+        threadId: String?,
+        text: String,
+        replyToId: String? = null,
+    ) {
         val key = draftKey(chatId, threadId)
         prefs.edit { store ->
-            if (text.isBlank()) {
+            if (text.isBlank() && replyToId == null) {
                 store.remove(key)
             } else {
-                store[key] = text
+                store[key] = ApiJson.instance.encodeToString(
+                    ChatDraftState.serializer(),
+                    ChatDraftState(
+                        text = text,
+                        replyToId = replyToId,
+                        savedAt = System.currentTimeMillis(),
+                    ),
+                )
             }
         }
     }
 
+    /** 只取草稿正文（不关心回复上下文时的便捷入口）。 */
     suspend fun chatDraft(chatId: String, threadId: String?): String =
-        prefs.data.first()[draftKey(chatId, threadId)].orEmpty()
+        chatDraftState(chatId, threadId).text
+
+    /**
+     * 取完整草稿：正文 + 回复目标 + 保存时间。
+     *
+     * 旧版本存的是裸文本，解码失败时按正文处理，不做数据迁移。
+     */
+    suspend fun chatDraftState(chatId: String, threadId: String?): ChatDraftState {
+        val raw = prefs.data.first()[draftKey(chatId, threadId)].orEmpty()
+        if (raw.isBlank()) return ChatDraftState()
+        return runCatching {
+            ApiJson.instance.decodeFromString(ChatDraftState.serializer(), raw)
+        }.getOrElse { ChatDraftState(text = raw) }
+    }
 
     private fun draftKey(chatId: String, threadId: String?): Preferences.Key<String> =
-        stringPreferencesKey("chat_draft_${chatId}|${threadId.orEmpty()}")
+        stringPreferencesKey(
+            "chat_draft_${draftAccountKey()}_${chatId}|${threadId.orEmpty()}",
+        )
+
+    /** 草稿的账号隔离键：服务器 host + uid，取不到时退化为固定前缀。 */
+    private fun draftAccountKey(): String =
+        runCatching { net.paigu.chahua.core.AppGraph.messageCacheAccount() }
+            .getOrDefault("default")
 
     fun snapshot(): AppSettings = snapshot
 
@@ -373,6 +429,12 @@ class SettingsManager(context: Context) {
     suspend fun setShowAvatarsInMessages(enabled: Boolean) {
         prefs.edit { it[Keys.SHOW_AVATARS_IN_MESSAGES] = enabled }
         snapshot = snapshot.copy(showAvatarsInMessages = enabled)
+    }
+
+    /** 发送前是否压缩图片。 */
+    suspend fun setCompressImages(enabled: Boolean) {
+        prefs.edit { it[Keys.COMPRESS_IMAGES] = enabled }
+        snapshot = snapshot.copy(compressImages = enabled)
     }
 
     /** 保存钉住的快捷表态（去重并限制最多 [MAX_PINNED_REACTIONS] 个）。 */

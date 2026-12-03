@@ -170,6 +170,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.Player
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
@@ -217,6 +218,7 @@ import net.paigu.chahua.ui.media.MediaViewerActivity
 import net.paigu.chahua.ui.media.MediaViewerItem
 import net.paigu.chahua.ui.media.MediaSaver
 import net.paigu.chahua.ui.theme.ChahuaTheme
+import net.paigu.chahua.data.ImageCompressor
 import net.paigu.chahua.ui.theme.LocalAppSettings
 import java.io.File
 import java.nio.ByteBuffer
@@ -232,6 +234,9 @@ import kotlinx.coroutines.launch
 
 /** 一次可选择的照片/视频数量上限。 */
 private const val MAX_PICKED_ATTACHMENTS = 10
+
+/** 单张图片上传上限：压缩后仍超过则拒绝发送。 */
+private const val MAX_IMAGE_UPLOAD_BYTES = 20L * 1024 * 1024
 
 /** 视频消息在屏幕上停留多久后开始预缓存。 */
 private const val VIDEO_PRECACHE_DWELL_MS = 1_300L
@@ -444,8 +449,16 @@ internal fun ChatScreen(
 
     LaunchedEffect(Unit) {
         val restored = viewModel.loadDraft()
-        if (restored.isNotBlank()) {
-            input = TextFieldValue(restored, selection = TextRange(restored.length))
+        if (restored.text.isNotBlank()) {
+            input = TextFieldValue(restored.text, selection = TextRange(restored.text.length))
+        }
+        // 回复目标只存了消息 ID：消息还在时间线里就恢复引用条，找不到就静默放弃。
+        restored.replyToId?.let { replyId ->
+            val target = viewModel.messages.value
+                .filterIsInstance<ChatItem.Server>()
+                .firstOrNull { it.message.id == replyId }
+                ?.message
+            if (target != null) viewModel.setReplyTarget(target)
         }
     }
     LaunchedEffect(input.text) {
@@ -481,6 +494,13 @@ internal fun ChatScreen(
     var stickerPreviewId by remember { mutableStateOf<String?>(null) }
     var showPinList by remember { mutableStateOf(false) }
     var drafts by remember { mutableStateOf<List<DraftAttachment>>(emptyList()) }
+    // 有未发送的附件或正在编辑消息时，返回先确认再丢弃；纯文字草稿会自动保存，不打断。
+    var showDiscardConfirm by remember { mutableStateOf(false) }
+    BackHandler(
+        enabled = !uiState.selectionMode && (drafts.isNotEmpty() || editingMessage != null),
+    ) {
+        showDiscardConfirm = true
+    }
     var showAttachMenu by remember { mutableStateOf(false) }
     var showEmojiPanel by remember { mutableStateOf(false) }
     var pendingVideoUri by remember { mutableStateOf<Uri?>(null) }
@@ -711,10 +731,11 @@ internal fun ChatScreen(
         showEmojiPanel = false
     }
 
-    fun addDraft(uri: Uri, kind: String, compressVideo: Boolean = false) {
+    /** 真正把附件加到待发送列表；[mimeOverride] 用于压缩后已改写类型的场景。 */
+    fun appendDraft(uri: Uri, kind: String, compressVideo: Boolean, mimeOverride: String?) {
         if (drafts.size >= MAX_PICKED_ATTACHMENTS) return
         val resolver = context.contentResolver
-        val mime = resolver.getType(uri) ?: when (kind) {
+        val mime = mimeOverride ?: resolver.getType(uri) ?: when (kind) {
             "image" -> "image/jpeg"
             "video" -> "video/mp4"
             else -> "application/octet-stream"
@@ -729,6 +750,27 @@ internal fun ChatScreen(
             compressVideo = compressVideo,
         )
         showEmojiPanel = false
+    }
+
+    fun addDraft(uri: Uri, kind: String, compressVideo: Boolean = false) {
+        if (drafts.size >= MAX_PICKED_ATTACHMENTS) return
+        // 图片在入队前先压缩：发送时只上传压缩后的字节，弱网下也快得多。
+        if (kind == "image" && appSettings.compressImages) {
+            scope.launch {
+                val prepared = ImageCompressor.compress(context, uri, MAX_IMAGE_UPLOAD_BYTES)
+                if (prepared == null) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.chat_image_too_large),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    return@launch
+                }
+                appendDraft(prepared.uri, kind, compressVideo, prepared.mimeType)
+            }
+            return
+        }
+        appendDraft(uri, kind, compressVideo, null)
     }
 
     /** 依次弹出待处理视频的压缩确认框。 */
@@ -909,6 +951,43 @@ internal fun ChatScreen(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) addDraft(uri, "file")
+    }
+
+    // 低版本系统没有系统相册选择器（Photo Picker 从 Android 13 开始自带），
+    // 退化到 ACTION_GET_CONTENT 多选，行为与系统相册一致。
+    val legacyPickImages = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetMultipleContents(),
+    ) { uris ->
+        uris.forEach { addDraft(it, "image") }
+    }
+    val legacyPickVideos = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetMultipleContents(),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            videoPickQueue = uris.take(MAX_PICKED_ATTACHMENTS)
+            promptNextVideo()
+        }
+    }
+
+    /** 高版本走系统 Photo Picker，低版本走 ACTION_GET_CONTENT 多选。 */
+    fun launchImagePicker() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pickImages.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            )
+        } else {
+            legacyPickImages.launch("image/*")
+        }
+    }
+
+    fun launchVideoPicker() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pickVideos.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly),
+            )
+        } else {
+            legacyPickVideos.launch("video/*")
+        }
     }
     val takePhoto = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicture(),
@@ -1435,6 +1514,13 @@ internal fun ChatScreen(
                                 onExtendSelection = { viewModel.extendSelectionTo(item.message.id) },
                                 onEnterSelection = { viewModel.enterSelection(item.message.id) },
                                 onForward = { viewModel.startForward(item.message) },
+                                onShareMessage = { shared ->
+                                    net.paigu.chahua.ui.share.ShareIntents.shareMessage(
+                                        context = context,
+                                        message = shared,
+                                        chatName = uiState.title,
+                                    )
+                                },
                                 onOpenForwardedRecords = {
                                     context.startActivity(
                                         ForwardedRecordsActivity.createIntent(
@@ -1567,6 +1653,8 @@ internal fun ChatScreen(
                                 modifier = itemModifier,
                                 showAvatar = showAvatar,
                                 onAvatarClick = { profileUser = it },
+                                onRetry = { viewModel.retryPending(it) },
+                                onCancel = { viewModel.cancelPending(it) },
                             )
                         }
                         }
@@ -1707,15 +1795,11 @@ internal fun ChatScreen(
             onDismiss = { showAttachMenu = false },
             onPickPhoto = {
                 showAttachMenu = false
-                pickImages.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                )
+                launchImagePicker()
             },
             onPickVideo = {
                 showAttachMenu = false
-                pickVideos.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly),
-                )
+                launchVideoPicker()
             },
             onTakePhoto = {
                 showAttachMenu = false
@@ -2020,6 +2104,37 @@ internal fun ChatScreen(
             },
             dismissButton = {
                 TextButton(onClick = { viewModel.dismissForwardPlaceholderConfirm() }) {
+                    Text(stringResource(R.string.chat_selection_cancel))
+                }
+            },
+        )
+    }
+
+    if (showDiscardConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDiscardConfirm = false },
+            title = { Text(stringResource(R.string.chat_discard_title)) },
+            text = { Text(stringResource(R.string.chat_discard_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardConfirm = false
+                        // 只丢弃附件与编辑态；文字草稿已自动保存，保留下来。
+                        drafts = emptyList()
+                        editingMessage = null
+                        input = TextFieldValue("")
+                        showEmojiPanel = false
+                        (context as? android.app.Activity)?.finish()
+                    },
+                ) {
+                    Text(
+                        stringResource(R.string.chat_discard_action),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardConfirm = false }) {
                     Text(stringResource(R.string.chat_selection_cancel))
                 }
             },

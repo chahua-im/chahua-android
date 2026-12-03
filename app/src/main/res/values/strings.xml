@@ -129,6 +129,14 @@
     <string name="invite_sent">Invite sent</string>
     <string name="invite_created">Invite created</string>
     <string name="member_actions">Member actions</string>
+    <string name="chat_discard_title">Discard unsent changes?</string>
+    <string name="chat_discard_message">Attachments you added and the message you were editing will be lost. Typed text is kept as a draft.</string>
+    <string name="chat_discard_action">Discard</string>
+    <string name="chat_send_failed_short">Send failed</string>
+    <string name="chat_uploading_percent">Uploading %1$d%%</string>
+    <string name="chat_share_to_app">Share to another app</string>
+    <string name="chat_compress_images">Compress photos before sending</string>
+    <string name="chat_compress_images_desc">Downscales large photos and re-encodes them as WebP to save data. Animated images are sent unchanged.</string>
     <string name="settings_developer">Developer Settings</string>
     <string name="settings_developer_hint">Developer settings unlocked</string>
     <string name="settings_dev_revealed">Developer settings unlocked</string>

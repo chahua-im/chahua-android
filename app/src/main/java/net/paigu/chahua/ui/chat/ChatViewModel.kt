@@ -1170,12 +1170,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         return getString(R.string.chat_send_failed, raw)
     }
 
-    /** 恢复 / 保存当前会话的输入草稿。 */
-    suspend fun loadDraft(): String =
-        AppGraph.settings.chatDraft(_chatId.value.orEmpty(), _threadId.value)
+    /** 恢复当前会话的输入草稿（正文 + 回复目标）。 */
+    suspend fun loadDraft(): net.paigu.chahua.data.ChatDraftState =
+        AppGraph.settings.chatDraftState(_chatId.value.orEmpty(), _threadId.value)
 
-    suspend fun saveDraft(text: String) =
-        AppGraph.settings.saveChatDraft(_chatId.value.orEmpty(), _threadId.value, text)
+    /** 保存草稿；不传 [replyToId] 时沿用当前回复目标。 */
+    suspend fun saveDraft(text: String, replyToId: String? = _uiState.value.replyTarget?.id) =
+        AppGraph.settings.saveChatDraft(
+            chatId = _chatId.value.orEmpty(),
+            threadId = _threadId.value,
+            text = text,
+            replyToId = replyToId,
+        )
 
     /** 发送文字消息：入队后由待发队列负责上传/发送/重试。 */
     fun sendText(text: String) {

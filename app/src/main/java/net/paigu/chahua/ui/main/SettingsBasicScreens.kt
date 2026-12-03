@@ -152,6 +152,7 @@ internal fun GeneralScreen(
     currentLanguage: AppLanguage,
     enterToSend: Boolean,
     showAvatarsInMessages: Boolean,
+    compressImages: Boolean,
     replyWithMention: Boolean,
     tapTitleToScrollTop: Boolean,
     plusOneEnabled: Boolean,
@@ -166,6 +167,7 @@ internal fun GeneralScreen(
     onOpenCache: () -> Unit,
     onEnterToSendChange: (Boolean) -> Unit,
     onShowAvatarsInMessagesChange: (Boolean) -> Unit,
+    onCompressImagesChange: (Boolean) -> Unit,
     onReplyWithMentionChange: (Boolean) -> Unit,
     onTapTitleToScrollTopChange: (Boolean) -> Unit,
     onPlusOneEnabledChange: (Boolean) -> Unit,
@@ -269,6 +271,33 @@ internal fun GeneralScreen(
                     Switch(
                         checked = showAvatarsInMessages,
                         onCheckedChange = onShowAvatarsInMessagesChange,
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onCompressImagesChange(!compressImages) }
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.chat_compress_images),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = stringResource(R.string.chat_compress_images_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = compressImages,
+                        onCheckedChange = onCompressImagesChange,
                     )
                 }
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
