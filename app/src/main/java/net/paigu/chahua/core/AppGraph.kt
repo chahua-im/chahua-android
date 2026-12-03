@@ -90,6 +90,10 @@ object AppGraph {
     lateinit var messageCache: MessageCacheStore
         private set
 
+    /** 待发队列（持久化、串行、带重试与上传进度）。 */
+    lateinit var outbox: net.paigu.chahua.data.outbox.MessageOutbox
+        private set
+
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     fun init(application: Application) {
@@ -126,12 +130,30 @@ object AppGraph {
                 conversationWatches.reset()
                 presence.reset()
                 store.clear()
+                // 会话被撤销后队列里的消息已无意义，连磁盘副本一起清掉。
+                scope.launch { runCatching { outbox.reset(cacheAccount) } }
                 AppLog.w("AppGraph", "session invalidated: $reason")
             },
             onConversationListStale = { syncManager.scheduleRefresh() },
         )
         pushRegistration = PushRegistration(application, api, session, settings)
-        engine.onConnected = { scope.launch { syncManager.syncAll() } }
+        outbox = net.paigu.chahua.data.outbox.MessageOutbox(
+            api = api,
+            engine = engine,
+            store = net.paigu.chahua.data.outbox.OutboxStore(
+                java.io.File(application.filesDir, "outbox"),
+            ),
+            resolver = application.contentResolver,
+            accountKey = ::messageCacheAccount,
+            scope = scope,
+        )
+        // 启动时恢复上次没发完的队列（上传状态作废，附件会重新上传）。
+        scope.launch { runCatching { outbox.restore() } }
+        engine.onConnected = {
+            scope.launch { syncManager.syncAll() }
+            // 重连后立刻重试队列里失败的消息（退避时间清空）。
+            outbox.onReconnected()
+        }
         // 旧协议事件的统一解码与落库（消息 / 同步 / 未读事件已由引擎先行路由）。
         engine.extraEventDispatcher = { type, params ->
             val event = net.paigu.chahua.data.realtime.RealtimeEvents.decode(type, params)

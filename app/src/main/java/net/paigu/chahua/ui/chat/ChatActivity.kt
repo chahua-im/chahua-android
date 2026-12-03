@@ -670,6 +670,11 @@ internal fun ChatScreen(
             return
         }
         if (text.isEmpty() && attachments.isEmpty() && editing == null) return
+        // 发言权限：被群策略或成员级限制挡住时只提示，不发请求（服务端仍会二次校验）。
+        if (!viewModel.canSendHere() && viewModel.pendingForwardForCurrent() == null) {
+            viewModel.notifySpeakingBlocked()
+            return
+        }
         if (editing != null) {
             if (text.isNotBlank()) {
                 viewModel.editMessage(
@@ -1215,15 +1220,13 @@ internal fun ChatScreen(
                                     }
                                 },
                             placeholder = {
-                                Text(
-                                    stringResource(
-                                        if (forwardForHere != null) {
-                                            R.string.chat_forward_comment_hint
-                                        } else {
-                                            R.string.chat_input_placeholder
-                                        },
-                                    ),
-                                )
+                                val hint = when {
+                                    forwardForHere != null -> R.string.chat_forward_comment_hint
+                                    viewModel.speakingPlaceholderRes() != null ->
+                                        viewModel.speakingPlaceholderRes()!!
+                                    else -> R.string.chat_input_placeholder
+                                }
+                                Text(stringResource(hint))
                             },
                             maxLines = 5,
                             keyboardOptions = KeyboardOptions(
