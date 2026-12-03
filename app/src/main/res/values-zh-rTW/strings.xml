@@ -644,4 +644,13 @@
     <string name="notification_mute_1d">靜音 1 天</string>
     <string name="notification_mute_7d">靜音 7 天</string>
     <string name="notification_save_failed">儲存失敗：%1$s</string>
+
+    <!-- 階段 3：帳號級聊天偏好 -->
+    <string name="settings_chat">聊天</string>
+    <string name="chat_settings_unread_mode">未讀數按訊息條數計算</string>
+    <string name="chat_settings_unread_mode_desc">關閉時分頁與角標按未讀會話數統計（預設）；開啟後按未讀訊息條數統計。</string>
+    <string name="chat_settings_membership_messages">顯示成員進出群訊息</string>
+    <string name="chat_settings_membership_messages_desc">關閉後群裡不再顯示「xxx 加入/退出群聊」這類系統訊息。</string>
+    <string name="chat_settings_synced_note">這兩項偏好儲存在伺服器，多裝置之間自動同步。</string>
+    <string name="chat_settings_load_failed">聊天偏好載入失敗</string>
 </resources>

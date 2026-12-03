@@ -646,4 +646,13 @@
     <string name="notification_mute_1d">Mute for 1 day</string>
     <string name="notification_mute_7d">Mute for 7 days</string>
     <string name="notification_save_failed">Save failed: %1$s</string>
+
+    <!-- Stage 3: account-level chat preferences -->
+    <string name="settings_chat">Chat</string>
+    <string name="chat_settings_unread_mode">Count unread by messages</string>
+    <string name="chat_settings_unread_mode_desc">When off, tabs and badges count unread chats; when on, they count unread messages.</string>
+    <string name="chat_settings_membership_messages">Show member join/leave messages</string>
+    <string name="chat_settings_membership_messages_desc">Hide system messages such as “X joined the chat” in groups.</string>
+    <string name="chat_settings_synced_note">These preferences are stored on the server and shared across your devices.</string>
+    <string name="chat_settings_load_failed">Couldn\'t load chat preferences</string>
 </resources>

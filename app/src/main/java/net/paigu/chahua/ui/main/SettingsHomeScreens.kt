@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
@@ -145,6 +146,7 @@ internal fun HomeScreen(
     sessionState: SessionManager.SessionState,
     developerEnabled: Boolean,
     onOpenGeneral: () -> Unit,
+    onOpenChatSettings: () -> Unit,
     onOpenSavedMessages: () -> Unit,
     onOpenAppearance: () -> Unit,
     onOpenStickers: () -> Unit,
@@ -202,6 +204,12 @@ internal fun HomeScreen(
                     icon = Icons.Filled.Settings,
                     title = stringResource(R.string.settings_general),
                     onClick = onOpenGeneral,
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                SettingsEntryRow(
+                    icon = Icons.Filled.Forum,
+                    title = stringResource(R.string.settings_chat),
+                    onClick = onOpenChatSettings,
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 SettingsEntryRow(

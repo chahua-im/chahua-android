@@ -156,6 +156,7 @@ class SettingsFragment : Fragment() {
     private val savedMessagesViewModel: SavedMessagesViewModel by viewModels()
     private val privacyViewModel: PrivacyViewModel by viewModels()
     private val notificationSettingsViewModel: NotificationSettingsViewModel by viewModels()
+    private val chatSettingsViewModel: ChatSettingsViewModel by viewModels()
 
     override fun onCreateView(
         inflater: android.view.LayoutInflater,
@@ -180,6 +181,7 @@ class SettingsFragment : Fragment() {
                             savedMessagesViewModel = savedMessagesViewModel,
                             privacyViewModel = privacyViewModel,
                             notificationSettingsViewModel = notificationSettingsViewModel,
+                            chatSettingsViewModel = chatSettingsViewModel,
                             onLoggedOut = {
                                 startActivity(
                                     Intent(requireContext(), AuthActivity::class.java).addFlags(
@@ -213,6 +215,7 @@ class SettingsFragment : Fragment() {
 private enum class SettingsPage(val titleRes: Int) {
     HOME(R.string.tab_settings),
     GENERAL(R.string.settings_general),
+    CHAT(R.string.settings_chat),
     SAVED_MESSAGES(R.string.settings_saved_messages),
     CACHE(R.string.settings_cache),
     LANGUAGE(R.string.settings_language),
@@ -236,6 +239,7 @@ private fun SettingsScreen(
     savedMessagesViewModel: SavedMessagesViewModel,
     privacyViewModel: PrivacyViewModel,
     notificationSettingsViewModel: NotificationSettingsViewModel,
+    chatSettingsViewModel: ChatSettingsViewModel,
     onLoggedOut: () -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -265,6 +269,7 @@ private fun SettingsScreen(
     fun navigateBack() {
         when (currentPage) {
             SettingsPage.GENERAL,
+            SettingsPage.CHAT,
             SettingsPage.APPEARANCE,
             SettingsPage.SAVED_MESSAGES,
             SettingsPage.STICKERS,
@@ -306,6 +311,7 @@ private fun SettingsScreen(
             sessionState = sessionState,
             developerEnabled = settings.developerEnabled,
             onOpenGeneral = { navigate(SettingsPage.GENERAL) },
+            onOpenChatSettings = { navigate(SettingsPage.CHAT) },
             onOpenSavedMessages = { navigate(SettingsPage.SAVED_MESSAGES) },
             onOpenAppearance = { navigate(SettingsPage.APPEARANCE) },
             onOpenStickers = { navigate(SettingsPage.STICKERS) },
@@ -339,6 +345,10 @@ private fun SettingsScreen(
             onPlusOneEnabledChange = viewModel::setPlusOneEnabled,
             onVideoPrecacheEnabledChange = viewModel::setVideoPrecacheEnabled,
             onVideoPrecacheOnMeteredChange = viewModel::setVideoPrecacheOnMetered,
+        )
+        SettingsPage.CHAT -> ChatSettingsScreen(
+            viewModel = chatSettingsViewModel,
+            onBack = { navigate(SettingsPage.HOME) },
         )
         SettingsPage.SAVED_MESSAGES -> SavedMessagesScreen(
             viewModel = savedMessagesViewModel,
