@@ -540,7 +540,11 @@ class GroupInfoViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun isMuted(): Boolean = isMutedUntil(_uiState.value.info?.mutedUntil)
+    fun isMuted(): Boolean {
+        val info = _uiState.value.info ?: return false
+        // 账号默认静音也会让会话处于静音态；服务端 isMuted 为最终判定，旧服务端回落到时间戳。
+        return info.isMuted || isMutedUntil(info.mutedUntil)
+    }
 
     private fun isMutedUntil(mutedUntil: String?): Boolean {
         if (mutedUntil.isNullOrBlank()) return false
