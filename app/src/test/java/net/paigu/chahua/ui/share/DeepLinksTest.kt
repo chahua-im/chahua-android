@@ -83,4 +83,88 @@ class DeepLinksTest {
             DeepLinks.parseAppLink("https://chahua.app/chats/chat/42#msg=77"),
         )
     }
+
+    // ---- 置顶 / 收藏 / 转发记录 ----
+
+    @Test
+    fun `chat pins link opens the pin list`() {
+        assertEquals(
+            DeepLinkTarget.Pins(chatId = "42"),
+            DeepLinks.parseAppLink("https://chahua.app/chats/chat/42/pins"),
+        )
+        assertEquals(
+            DeepLinkTarget.Pins(chatId = "42"),
+            DeepLinks.parseAppLink("https://chahua.app/chats/chat/42/pins/"),
+        )
+    }
+
+    @Test
+    fun `thread pins link keeps the thread scope`() {
+        assertEquals(
+            DeepLinkTarget.Pins(chatId = "42", threadRootId = "77"),
+            DeepLinks.parseAppLink("https://chahua.app/chats/chat/42/thread/77/pins"),
+        )
+    }
+
+    @Test
+    fun `saved messages link has no parameters`() {
+        assertEquals(
+            DeepLinkTarget.SavedMessages,
+            DeepLinks.parseAppLink("https://chahua.app/chats/saved"),
+        )
+        assertEquals(
+            DeepLinkTarget.SavedMessages,
+            DeepLinks.parseAppLink("https://chahua.app/chats/saved/"),
+        )
+    }
+
+    @Test
+    fun `forwarded records link from a chat message`() {
+        assertEquals(
+            DeepLinkTarget.Forwarded(chatId = "42", messageId = "77"),
+            DeepLinks.parseAppLink("https://chahua.app/chats/chat/42/message/77/forwarded"),
+        )
+        assertEquals(
+            DeepLinkTarget.Forwarded(chatId = "42", messageId = "77", bundleId = "b-1"),
+            DeepLinks.parseAppLink("https://chahua.app/chats/chat/42/message/77/forwarded/b-1"),
+        )
+    }
+
+    @Test
+    fun `forwarded records link from a saved message`() {
+        assertEquals(
+            DeepLinkTarget.SavedForwarded(savedMessageId = "88"),
+            DeepLinks.parseAppLink("https://chahua.app/chats/saved/88/forwarded"),
+        )
+        assertEquals(
+            DeepLinkTarget.SavedForwarded(savedMessageId = "88", bundleId = "b-1"),
+            DeepLinks.parseAppLink("https://chahua.app/chats/saved/88/forwarded/b-1"),
+        )
+    }
+
+    @Test
+    fun `saved forwarded link is not mistaken for the saved list`() {
+        // 顺序回归：/chats/saved/{id}/forwarded 不能被 /chats/saved 吃掉。
+        assertEquals(
+            DeepLinkTarget.SavedForwarded(savedMessageId = "88"),
+            DeepLinks.parseAppLink("https://chahua.app/chats/saved/88/forwarded/"),
+        )
+    }
+
+    @Test
+    fun `non positive ids on the new routes are rejected`() {
+        assertNull(DeepLinks.parseAppLink("https://chahua.app/chats/chat/0/pins"))
+        assertNull(DeepLinks.parseAppLink("https://chahua.app/chats/chat/42/thread/0/pins"))
+        assertNull(DeepLinks.parseAppLink("https://chahua.app/chats/chat/42/message/0/forwarded"))
+        assertNull(DeepLinks.parseAppLink("https://chahua.app/chats/saved/0/forwarded"))
+        assertNull(DeepLinks.parseAppLink("https://chahua.app/chats/saved/abc/forwarded"))
+    }
+
+    @Test
+    fun `pins link keeps working for the legacy host`() {
+        assertEquals(
+            DeepLinkTarget.Pins(chatId = "42"),
+            DeepLinks.parseAppLink("https://chahui.app/chats/chat/42/pins"),
+        )
+    }
 }

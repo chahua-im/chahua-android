@@ -37,6 +37,28 @@ sealed class DeepLinkTarget {
      * 否则一个过期链接会把用户从现有登录态里踢下去。
      */
     data class Login(val token: String) : DeepLinkTarget()
+
+    /** 打开会话（可选话题作用域）并展开置顶消息。 */
+    data class Pins(
+        val chatId: String,
+        val threadRootId: String? = null,
+    ) : DeepLinkTarget()
+
+    /** 打开收藏消息列表。 */
+    data object SavedMessages : DeepLinkTarget()
+
+    /** 打开展开后的转发记录（来源是某条会话消息）。 */
+    data class Forwarded(
+        val chatId: String,
+        val messageId: String,
+        val bundleId: String? = null,
+    ) : DeepLinkTarget()
+
+    /** 打开展开后的转发记录（来源是一条收藏消息）。 */
+    data class SavedForwarded(
+        val savedMessageId: String,
+        val bundleId: String? = null,
+    ) : DeepLinkTarget()
 }
 
 /**
@@ -50,7 +72,11 @@ sealed class DeepLinkTarget {
  * 2. `/chats/join/{code}`：邀请；
  * 3. `/chats/chat/{id}`、`/chats/chat/{id}/thread/{root}`、旧式 `/chats/{id}`、
  *    `/chats/{id}/thread/{root}`：会话；
- * 4. 消息定位参数：优先 `?message=`，其次 `#msg=`（两者都接受对方的参数名）。
+ * 4. `/chats/chat/{id}/pins`、`/chats/chat/{id}/thread/{root}/pins`：会话 / 话题的置顶消息；
+ * 5. `/chats/saved`：收藏消息列表；
+ * 6. `/chats/chat/{id}/message/{mid}/forwarded[/{bundleId}]`、
+ *    `/chats/saved/{savedId}/forwarded[/{bundleId}]`：展开后的转发记录；
+ * 7. 消息定位参数：优先 `?message=`，其次 `#msg=`（两者都接受对方的参数名）。
  *
  * 历史版本用 API 域（`chahui.app`）拼过永久链接，这里兼容解析；
  * 但**生成**链接只用 [SessionManager.PAGE_ORIGIN]。
@@ -81,6 +107,20 @@ object DeepLinks {
 
     private val BARE_CODE = Regex("^[A-Za-z0-9_-]{4,128}$")
 
+    /** `/chats/saved`：收藏消息列表。 */
+    private val SAVED_PATH = Regex("^/chats/saved/?$")
+
+    /** `/chats/saved/{savedId}/forwarded[/{bundleId}]`：收藏消息的转发记录。 */
+    private val SAVED_FORWARDED_PATH = Regex("^/chats/saved/(\\d+)/forwarded(?:/([^/]+))?/?$")
+
+    /** `/chats/chat/{id}/message/{mid}/forwarded[/{bundleId}]`：会话消息的转发记录。 */
+    private val FORWARDED_PATH =
+        Regex("^/chats/chat/(\\d+)/message/(\\d+)/forwarded(?:/([^/]+))?/?$")
+
+    /** `/chats/chat/{id}/pins` 与 `/chats/chat/{id}/thread/{root}/pins`：置顶消息。 */
+    private val PINS_PATH = Regex("^/chats/chat/(\\d+)/pins/?$")
+    private val THREAD_PINS_PATH = Regex("^/chats/chat/(\\d+)/thread/(\\d+)/pins/?$")
+
     /** 是否为站内页面域（含历史 host）。 */
     fun isPageHost(host: String?): Boolean {
         val value = host?.lowercase() ?: return false
@@ -98,6 +138,40 @@ object DeepLinks {
         parseMessagePermalink(rawUrl)?.let { return it }
 
         val path = uri.rawPath ?: return null
+
+        // 顺序要紧：/chats/saved/{id}/forwarded 必须先于 /chats/saved；
+        // 转发记录与置顶也都要先于普通的会话路径判断。
+        SAVED_FORWARDED_PATH.find(path)?.let { match ->
+            val savedId = match.groupValues[1]
+            if (!isPositiveId(savedId)) return null
+            return DeepLinkTarget.SavedForwarded(
+                savedMessageId = savedId,
+                bundleId = match.groupValues[2].takeIf { it.isNotBlank() },
+            )
+        }
+        if (SAVED_PATH.matches(path)) return DeepLinkTarget.SavedMessages
+        FORWARDED_PATH.find(path)?.let { match ->
+            val chatId = match.groupValues[1]
+            val messageId = match.groupValues[2]
+            if (!isPositiveId(chatId) || !isPositiveId(messageId)) return null
+            return DeepLinkTarget.Forwarded(
+                chatId = chatId,
+                messageId = messageId,
+                bundleId = match.groupValues[3].takeIf { it.isNotBlank() },
+            )
+        }
+        THREAD_PINS_PATH.find(path)?.let { match ->
+            val chatId = match.groupValues[1]
+            val threadRootId = match.groupValues[2]
+            if (!isPositiveId(chatId) || !isPositiveId(threadRootId)) return null
+            return DeepLinkTarget.Pins(chatId = chatId, threadRootId = threadRootId)
+        }
+        PINS_PATH.find(path)?.let { match ->
+            val chatId = match.groupValues[1]
+            if (!isPositiveId(chatId)) return null
+            return DeepLinkTarget.Pins(chatId = chatId)
+        }
+
         JOIN_PATH.find(path)?.groupValues?.getOrNull(1)
             ?.takeIf { it.isNotBlank() }
             ?.let { return DeepLinkTarget.Invite(decodeComponent(it)) }
