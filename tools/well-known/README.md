@@ -52,3 +52,7 @@ adb shell pm verify-app-links --re-verify net.paigu.chahua
 ```
 
 未验证时功能不会崩：链接仍会被系统投递给 App（走应用选择器），只是不能默认直达。
+
+应用内也可以整体关掉这套接管：设置 → 通用 →「允许浏览器打开茶话链接」。
+开关禁用的是清单里那个 `activity-alias`（`.ui.splash.DeepLinkEntry`）组件，
+关闭后浏览器点 `chahua.app` 链接会直接打开网页，不再提示跳转；启动器不受影响。

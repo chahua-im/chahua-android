@@ -71,6 +71,11 @@
   `/chats/saved/{savedId}/forwarded[/{bundleId}]`（转发记录，来源分别是会话与收藏）；
 - `SplashActivity` 实现 `onNewIntent`：进程已经在聊天页 / 转发记录页时再点链接，
   系统会把 intent 投递给栈里的 Splash，不实现就毫无反应；
+- App Links 的过滤器挂在 `activity-alias`（`.ui.splash.DeepLinkEntry`）上：Android 只能按组件
+  禁用 intent-filter，拆出别名组件后设置里的「允许浏览器打开茶话链接」开关才能只关链接、
+  不影响启动器；关闭后浏览器点链接直接打开网页，不再提示「用应用打开」；
+- 应用内点链接的打开方式可选：系统浏览器（原行为）或 Chrome Custom Tabs；没有支持
+  Custom Tabs 的浏览器时自动退回普通跳转；
 - 解析全部基于 `java.net.URI`（保留 `android.net.Uri` 重载），因此规则有单元测试覆盖；
 - 永久链接与邀请链接统一用页面域生成，不再拼 API 基址；
 - 站点侧需要部署的 `assetlinks.json` 模板与校验步骤见 `tools/well-known/README.md`。
