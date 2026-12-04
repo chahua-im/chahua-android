@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -37,6 +38,8 @@ import kotlinx.coroutines.launch
 import net.paigu.chahua.R
 import net.paigu.chahua.core.AppGraph
 import net.paigu.chahua.data.AppLocale
+import net.paigu.chahua.data.AppLog
+import net.paigu.chahua.data.SessionManager
 import net.paigu.chahua.ui.auth.AuthActivity
 import net.paigu.chahua.ui.chat.ChatActivity
 import net.paigu.chahua.ui.invite.InviteRedeemActivity
@@ -93,20 +96,36 @@ class SplashActivity : ComponentActivity() {
 
     private suspend fun navigateToNext() {
         StartupState.splashPlayed = true
+        // 链接只消费一次：登录链接成功后会改写登录态，旋转 / 重建时不能重复执行。
+        val link = pendingLink
+        pendingLink = null
+        val deepLink = DeepLinks.parseAppLink(link)
+
+        // 登录链接优先级最高：没登录时它能直接把人送进主界面。
+        if (deepLink is DeepLinkTarget.Login && signInWithLoginLink(deepLink.token)) {
+            startWithoutTransition(
+                Intent(this, MainActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK,
+                ),
+            )
+            finish()
+            return
+        }
+
         val hasSession = AppGraph.session.current().hasSession
         if (hasSession) {
-            when (val target = DeepLinks.parseAppLink(pendingLink)) {
+            when (deepLink) {
                 is DeepLinkTarget.Chat -> {
-                    openChat(target)
+                    openChat(deepLink)
                     return
                 }
 
                 is DeepLinkTarget.Invite -> {
-                    openInvite(target.code)
+                    openInvite(deepLink.code)
                     return
                 }
 
-                null -> Unit
+                else -> Unit
             }
         }
         val target = if (hasSession) MainActivity::class.java else AuthActivity::class.java
@@ -116,6 +135,44 @@ class SplashActivity : ComponentActivity() {
             ),
         )
         finish()
+    }
+
+    /**
+     * 用登录链接里的令牌登录。
+     *
+     * 先拿令牌请求一次 `/users/me` 做服务端校验，**通过之后**才写入会话：
+     * 过期 / 伪造 / 已吊销的链接既不会把现有账号踢下线，也不会留下半登录状态。
+     *
+     * 登录成功后 [SessionManager.setMe] 会把这份凭证登记进多账号列表，
+     * 用户之后还能在设置里切回原来的账号。
+     */
+    private suspend fun signInWithLoginLink(token: String): Boolean = try {
+        val previous = AppGraph.session.current()
+        val me = AppGraph.apiClient.meWithToken(token)
+        AppGraph.session.saveJwt(token)
+        AppGraph.session.setMe(me)
+        // 进程里本来就登录着另一个账号：旧账号的同步游标 / 会话监听 / 内存 store 与长连接
+        // 都要作废，收尾和设置页「切换账号」保持一致。冷启动时没有旧登录态，跳过。
+        if (previous.hasSession && previous.me?.uid != me.uid) {
+            AppGraph.messageSync.reset(clearPersisted = true)
+            AppGraph.conversationWatches.reset()
+            AppGraph.store.clear()
+            AppGraph.engine.reconnectNow()
+            runCatching { AppGraph.startMessaging(this) }
+        }
+        Toast.makeText(
+            this,
+            getString(R.string.login_link_success, me.username),
+            Toast.LENGTH_SHORT,
+        ).show()
+        true
+    } catch (e: Exception) {
+        AppLog.w(
+            "Splash",
+            "login link rejected: ${e.javaClass.simpleName}: ${e.message.orEmpty()}",
+        )
+        Toast.makeText(this, R.string.login_link_failed, Toast.LENGTH_LONG).show()
+        false
     }
 
     /** 打开深链指向的会话：带话题路径时进话题，带消息定位时进入后高亮该消息。 */

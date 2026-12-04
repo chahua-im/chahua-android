@@ -26,6 +26,9 @@
     <string name="auth_error_jwt_blank">请输入 JWT</string>
     <string name="auth_error_invalid">认证失败：密钥无效，或服务器不允许该认证方式</string>
     <string name="auth_error_failed">登录失败：%1$s</string>
+    <!-- 登录链接：https://chahua.app/landing?token=… / chahua://landing?token=… -->
+    <string name="login_link_success">已通过登录链接进入：%1$s</string>
+    <string name="login_link_failed">登录链接无效或已失效</string>
     <string name="auth_error_network">网络错误</string>
 
     <string name="tab_chats">聊天</string>

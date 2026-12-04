@@ -69,6 +69,18 @@
 - 永久链接与邀请链接统一用页面域生成，不再拼 API 基址；
 - 站点侧需要部署的 `assetlinks.json` 模板与校验步骤见 `tools/well-known/README.md`。
 
+### 5.1 登录链接（Web → App 传递登录态）
+
+Web 端登录落地页把会话令牌拼在链接里，App 直接接管登录：
+
+- 入口两种：App Links `https://chahua.app/landing?token=<JWT>`（域名验证通过时无弹窗），
+  以及兜底 scheme `chahua://landing?token=<JWT>`（未验证、或从别的 App / 聊天窗口点开时用）；
+- 令牌必须形如 JWT（`header.payload.signature`），否则按普通链接处理，不做登录；
+- **令牌只搬运不信任**：先用它请求一次 `/users/me`（`ApiClient.meWithToken`，不写会话），
+  通过后才 `saveJwt` + `setMe` 落盘；失败只弹提示，现有登录态原样保留；
+- 登录成功后凭证进入多账号列表（`<host>#<uid>`），可在设置页切回原账号；进程里本来
+  登录着别的账号时，收尾与设置页「切换账号」一致（重置同步游标、会话监听、内存 store 并重连）。
+
 ## 6. 系统分享
 
 实现：`ui/share/ShareIntents.kt`、`ui/share/ShareReceiverActivity.kt`、

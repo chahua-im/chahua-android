@@ -27,6 +27,16 @@ sealed class DeepLinkTarget {
 
     /** 打开邀请兑换页。 */
     data class Invite(val code: String) : DeepLinkTarget()
+
+    /**
+     * 登录链接：`https://chahua.app/landing?token=<JWT>`（App Links），
+     * 或未做域名验证时的兜底 scheme `chahua://landing?token=<JWT>`。
+     *
+     * 这里只负责把令牌搬进 App：**令牌是否有效完全由服务端判定**。
+     * 调用方必须先拿它请求一次 `/users/me`，通过之后才写入会话，
+     * 否则一个过期链接会把用户从现有登录态里踢下去。
+     */
+    data class Login(val token: String) : DeepLinkTarget()
 }
 
 /**
@@ -56,6 +66,16 @@ object DeepLinks {
     private val PERMALINK_PATH = Regex("^/m/([^/]+)/?$")
     private val JOIN_PATH = Regex("^/chats/join/([^/]+)/?$")
 
+    /** Web 端的登录落地页路径；登录态以 `?token=` 参数传递。 */
+    private const val LANDING_PATH = "/landing"
+
+    /** App Links 未验证（或从别的 App 打开）时的兜底 scheme。 */
+    private const val APP_SCHEME = "chahua"
+    private const val APP_LANDING_HOST = "landing"
+
+    /** 登录链接的令牌参数名，兼容短写 `t`。 */
+    private val LOGIN_TOKEN_PARAMS = listOf("token", "t")
+
     /** 同时匹配 `/chats/chat/{id}` 与旧的 `/chats/{id}`，可选话题路径。 */
     private val CHAT_PATH = Regex("^/chats/(?:chat/)?(\\d+)(?:/thread/(\\d+))?/?$")
 
@@ -72,6 +92,7 @@ object DeepLinks {
         val input = rawUrl?.trim()
         if (input.isNullOrBlank()) return null
         val uri = runCatching { URI(input) }.getOrNull() ?: return null
+        parseLoginLink(uri)?.let { return it }
         if (!isPageHost(uri.host)) return null
 
         parseMessagePermalink(rawUrl)?.let { return it }
@@ -94,6 +115,34 @@ object DeepLinks {
 
     /** Android 侧的便捷重载：直接传 `Intent.data`。 */
     fun parseAppLink(uri: Uri?): DeepLinkTarget? = parseAppLink(uri?.toString())
+
+    /**
+     * 解析登录链接：`https://chahua.app/landing?token=…` 或 `chahua://landing?token=…`。
+     *
+     * 只认页面域（含历史 host）的 `/landing` 与自定义 scheme；
+     * 令牌必须形如 JWT，否则返回 null，让调用方继续按普通深链处理。
+     */
+    fun parseLoginLink(rawUrl: String?): DeepLinkTarget.Login? {
+        val input = rawUrl?.trim()
+        if (input.isNullOrBlank()) return null
+        val uri = runCatching { URI(input) }.getOrNull() ?: return null
+        return parseLoginLink(uri)
+    }
+
+    private fun parseLoginLink(uri: URI): DeepLinkTarget.Login? {
+        val scheme = uri.scheme?.lowercase() ?: return null
+        val path = uri.rawPath.orEmpty().trimEnd('/')
+        val isWebLanding = scheme == "https" && isPageHost(uri.host) && path == LANDING_PATH
+        val isAppLanding = scheme == APP_SCHEME &&
+            uri.host.equals(APP_LANDING_HOST, ignoreCase = true)
+        if (!isWebLanding && !isAppLanding) return null
+        val token = LOGIN_TOKEN_PARAMS.firstNotNullOfOrNull { name ->
+            queryParameter(uri.rawQuery, name)
+        } ?: return null
+        return token
+            .takeIf { SessionManager.looksLikeJwt(it) }
+            ?.let(DeepLinkTarget::Login)
+    }
 
     /** 解析消息永久链接 `/m/{encoded}`。 */
     fun parseMessagePermalink(rawUrl: String?): DeepLinkTarget.Chat? {

@@ -28,6 +28,9 @@
     <string name="auth_error_jwt_blank">Please enter a JWT</string>
     <string name="auth_error_invalid">Authentication failed: invalid key, or the server does not allow this auth method</string>
     <string name="auth_error_failed">Sign in failed: %1$s</string>
+    <!-- 登录链接：https://chahua.app/landing?token=… / chahua://landing?token=… -->
+    <string name="login_link_success">Signed in as %1$s</string>
+    <string name="login_link_failed">This login link is invalid or has expired</string>
     <string name="auth_error_network">Network error</string>
 
     <string name="tab_chats">Chats</string>

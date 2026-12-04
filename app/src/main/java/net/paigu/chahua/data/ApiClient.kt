@@ -7,6 +7,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
 import net.paigu.chahua.R
+import net.paigu.chahua.data.models.MeResponse
 import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -66,6 +67,33 @@ class ApiClient(
         .build()
 
     fun baseUrl(): String = session.snapshot().serverUrl.trimEnd('/')
+
+    /**
+     * 用指定令牌拉一次 `/users/me`，**不写入会话**。
+     *
+     * 登录链接（`/landing?token=…`）在落盘之前先用它做校验：
+     * 令牌无效时直接抛 [ApiException]（401/403），现有登录态保持不变。
+     */
+    suspend fun meWithToken(token: String): MeResponse {
+        val request = Request.Builder()
+            .url(buildUrl("users/me", emptyMap()))
+            .apply {
+                session.authHeaders().forEach { (k, v) -> header(k, v) }
+                header("Authorization", "Bearer ${token.trim()}")
+            }
+            .get()
+            .build()
+        return withContextIO {
+            val response = okHttpClient.newCall(request).execute()
+            response.use { r ->
+                val text = r.body?.string().orEmpty()
+                if (!r.isSuccessful) {
+                    throw ApiException(r.code, text.ifBlank { r.message })
+                }
+                json.decodeFromString(MeResponse.serializer(), text)
+            }
+        }
+    }
 
     /** 账号密码登录：接口直接返回 JWT 纯文本。 */
     suspend fun loginWithCredentials(username: String, password: String): String {
