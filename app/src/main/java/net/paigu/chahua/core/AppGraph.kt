@@ -15,6 +15,8 @@ import com.github.awxkee.avifcoil.decoder.HeifDecoder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import net.paigu.chahua.data.ApiClient
 import net.paigu.chahua.data.AppLog
@@ -90,6 +92,10 @@ object AppGraph {
     lateinit var messageCache: MessageCacheStore
         private set
 
+    /** 会话列表（群聊 / 话题 / 已归档）的磁盘缓存，冷启动先铺底再回源。 */
+    lateinit var chatListCache: net.paigu.chahua.data.local.ChatListCacheStore
+        private set
+
     /** 待发队列（持久化、串行、带重试与上传进度）。 */
     lateinit var outbox: net.paigu.chahua.data.outbox.MessageOutbox
         private set
@@ -105,6 +111,10 @@ object AppGraph {
         store = ChatStore()
         store.currentUid = { session.snapshot().me?.uid ?: -1 }
         messageCache = MessageCacheStore(java.io.File(application.filesDir, "message-cache"))
+        chatListCache = net.paigu.chahua.data.local.ChatListCacheStore(
+            java.io.File(application.filesDir, "chat-list-cache"),
+        )
+        observeChatListCache()
         syncManager = SyncManager(api, store, scope)
         messageSync = MessageSyncManager(PrefsSyncCursorStore(application), store, scope)
         conversationWatches = ConversationWatchManager(store, scope)
@@ -125,7 +135,11 @@ object AppGraph {
                 runCatching { pushRegistration.unregister() }
                 val cacheAccount = messageCacheAccount()
                 session.clear()
-                scope.launch { messageCache.clearAccount(cacheAccount) }
+                scope.launch {
+                    messageCache.clearAccount(cacheAccount)
+                    chatListCache.clearAccount(cacheAccount)
+                }
+                net.paigu.chahua.data.local.ChatListSyncClock.reset()
                 messageSync.reset(clearPersisted = true)
                 conversationWatches.reset()
                 presence.reset()
@@ -184,6 +198,24 @@ object AppGraph {
             userAgent = application.getString(R.string.x_user_agent),
             headersFor = session::authHeadersFor,
         )
+    }
+
+    /**
+     * 会话列表变化（实时新消息、未读、改名、归档）防抖落盘。
+     *
+     * 冷启动时 [ChatListViewModel] 用这份快照铺底，切标签也不再每次都空等网络。
+     */
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private fun observeChatListCache() {
+        scope.launch {
+            combine(store.chats, store.threads) { chats, threads -> chats to threads }
+                .debounce(CHAT_LIST_CACHE_DEBOUNCE_MS)
+                .collect { (chats, threads) ->
+                    if (chats.isEmpty() && threads.isEmpty()) return@collect
+                    val key = messageCacheAccount()
+                    runCatching { chatListCache.saveChats(key, chats, threads) }
+                }
+        }
     }
 
     /**
@@ -255,3 +287,6 @@ object AppGraph {
             .build()
     }
 }
+
+/** 会话列表落盘的防抖窗口：实时消息密集时避免每条都写一次 JSON。 */
+private const val CHAT_LIST_CACHE_DEBOUNCE_MS = 800L

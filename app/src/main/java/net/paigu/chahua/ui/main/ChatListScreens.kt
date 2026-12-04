@@ -266,11 +266,16 @@ fun ChatListScreen(
         }
     }
 
+    /**
+     * 手动刷新（下拉 / 错误条上的「重试」）：绕过新鲜度窗口强制回源。
+     *
+     * 切标签走的是 LaunchedEffect 里的 loadXxx()，命中缓存窗口时不再请求服务器。
+     */
     fun refresh() {
         when (tab) {
-            ChatTab.ALL -> viewModel.loadAll()
-            ChatTab.GROUP -> viewModel.loadChats()
-            ChatTab.THREADS -> viewModel.loadThreads()
+            ChatTab.ALL -> viewModel.loadAll(force = true)
+            ChatTab.GROUP -> viewModel.loadChats(force = true)
+            ChatTab.THREADS -> viewModel.loadThreads(force = true)
             ChatTab.FRIENDS -> viewModel.loadFriends()
         }
     }
@@ -562,7 +567,8 @@ fun ChatListScreen(
                                     .onSuccess { chat ->
                                         showCreateDialog = false
                                         createName = ""
-                                        viewModel.loadChats()
+                                        // 新建会话属于结构变化：强制回源，别等新鲜度窗口过期。
+                                        viewModel.loadChats(force = true)
                                         onOpenChat(chat.id, chat.name ?: chat.id)
                                     }
                                     .onFailure {

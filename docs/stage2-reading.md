@@ -94,3 +94,26 @@
 - 波形解码对超长语音会截断到 20 秒解码预算；超出部分用已有窗口重采样，
   不追求逐毫秒对齐（仅用于视觉定位）。
 - 会话列表的群聊行不显示「在线人数」，只在会话标题行展示（列表性能考虑）。
+
+## 8. 会话列表缓存与请求节流（增补）
+
+实现：`data/local/ChatListCacheStore.kt`、`data/local/ChatListSyncClock.kt`、
+`ui/main/ChatListViewModel.kt`、`core/AppGraph.kt`。
+
+- **磁盘缓存**：群聊 + 话题存 `filesDir/chat-list-cache/<host>_<uid>/chats.json`，
+  已归档存同目录的 `archived.json`；按「服务器 + 账号」隔离，写入走「临时文件 + rename」，
+  损坏或版本不符直接删文件，不阻断页面。
+- **落盘时机**：`AppGraph` 订阅 `store.chats / store.threads`，800ms 防抖写一次，
+  实时新消息、未读、改名、归档都会进缓存；归档列表在拉取成功后立刻写。
+- **冷启动**：`ChatListViewModel` 初始化时先用磁盘快照铺底（每个账号每进程一次），
+  列表立刻可读、骨架屏不再出现，同时后台回源一次覆盖。
+- **请求节流**：`ChatListSyncClock` 记录「最近一次成功同步」，窗口 `5 分钟`。
+  窗口内切标签、从会话返回主页、切到好友标签都不再请求列表接口；超出窗口、
+  切换账号、登出、换服务器会失效。「全部」标签只补真正过期的数据集。
+- **仍然会请求的入口**：下拉刷新 / 错误条「重试」（`force = true`）、新建会话后强制刷新、
+  换账号或换服务器后的首次加载。列表本身的实时更新不依赖这些请求。
+- 清缓存（设置 → 通用 → 清除缓存）、退出登录、切换账号/服务器、会话失效都会清掉对应目录
+  并把新鲜度归零。
+
+测试：`data/local/ChatListCacheStoreTest`（读写 / 账号隔离 / 损坏文件丢弃 / 归档空快照）、
+`data/local/ChatListSyncClockTest`（窗口、切号失效、reset）。
