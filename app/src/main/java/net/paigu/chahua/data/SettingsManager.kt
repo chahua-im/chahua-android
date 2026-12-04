@@ -110,9 +110,27 @@ enum class PushMethodOption(val key: String, val displayNameRes: Int) {
     }
 }
 
+/**
+ * 应用内点击外部链接时的打开方式。
+ *
+ * 站内链接（`chahua.app`）也走这里：App Links 开着时系统会把 `ACTION_VIEW` 交回本 App，
+ * 关掉后就是普通网页，不需要单独判断。
+ */
+enum class LinkOpenModeOption(val key: String, val displayNameRes: Int) {
+    /** 系统默认浏览器（原来的行为）。 */
+    BROWSER("browser", net.paigu.chahua.R.string.settings_link_open_browser),
+
+    /** Chrome Custom Tabs：借浏览器内核，但保留应用内观感，链接不离开本应用。 */
+    CUSTOM_TABS("custom_tabs", net.paigu.chahua.R.string.settings_link_open_custom_tabs),
+    ;
+
+    companion object {
+        fun from(key: String): LinkOpenModeOption = entries.firstOrNull { it.key == key } ?: BROWSER
+    }
+}
+
 data class AppSettings(
-    val showAllTab: Boolean = true,
-    val hideThreadsInAllTab: Boolean = true,
+    val showAllTab: Boolean = true,    val hideThreadsInAllTab: Boolean = true,
     val sortAllByLatest: Boolean = true,
     val fontSizeKey: String = FontSizeOption.NORMAL.key,
     val themeColor: String = ThemeColorOption.SYSTEM.key,
@@ -152,6 +170,10 @@ data class AppSettings(
     val showDiagnosticsOnError: Boolean = false,
     /** 发送前压缩图片（大图缩放并转 WebP；动图不压）。 */
     val compressImages: Boolean = true,
+    /** 应用内点链接时怎么打开，见 [LinkOpenModeOption]。 */
+    val linkOpenMode: String = LinkOpenModeOption.BROWSER.key,
+    /** 站内链接（App Links）开关：关掉后浏览器点链接会直接打开网页。 */
+    val appLinksEnabled: Boolean = true,
 ) {
     /** 快捷表情条：设置里钉住的优先，其余取最近用过的，最多 [MAX_PINNED_REACTIONS] 个。 */
     fun quickReactionEmojis(): List<String> =
@@ -198,6 +220,8 @@ class SettingsManager(context: Context) {
         val VOICE_PLAYBACK_SPEED = stringPreferencesKey("voice_playback_speed")
         val SHOW_DIAGNOSTICS_ON_ERROR = booleanPreferencesKey("show_diagnostics_on_error")
         val COMPRESS_IMAGES = booleanPreferencesKey("compress_images")
+        val LINK_OPEN_MODE = stringPreferencesKey("link_open_mode")
+        val APP_LINKS_ENABLED = booleanPreferencesKey("app_links_enabled")
     }
 
     private companion object {
@@ -244,6 +268,8 @@ class SettingsManager(context: Context) {
             pushMethod = p[Keys.PUSH_METHOD] ?: PushMethodOption.AUTO.key,
             voicePlaybackSpeed = normalizeVoiceSpeed(p[Keys.VOICE_PLAYBACK_SPEED]),
             showDiagnosticsOnError = p[Keys.SHOW_DIAGNOSTICS_ON_ERROR] ?: false,
+            linkOpenMode = p[Keys.LINK_OPEN_MODE] ?: LinkOpenModeOption.BROWSER.key,
+            appLinksEnabled = p[Keys.APP_LINKS_ENABLED] ?: true,
         )
     }
 
@@ -435,6 +461,24 @@ class SettingsManager(context: Context) {
     suspend fun setCompressImages(enabled: Boolean) {
         prefs.edit { it[Keys.COMPRESS_IMAGES] = enabled }
         snapshot = snapshot.copy(compressImages = enabled)
+    }
+
+    /** 链接打开方式（[LinkOpenModeOption.key]）。 */
+    suspend fun setLinkOpenMode(key: String) {
+        prefs.edit { it[Keys.LINK_OPEN_MODE] = key }
+        snapshot = snapshot.copy(linkOpenMode = key)
+    }
+
+    /**
+     * 站内链接总开关：偏好与组件状态一起写。
+     *
+     * 组件状态是系统级持久化的，重启/升级后仍然生效；关掉后浏览器点 `chahua.app`
+     * 链接不会再有「用应用打开」的提示，直接打开网页。
+     */
+    suspend fun setAppLinksEnabled(enabled: Boolean) {
+        prefs.edit { it[Keys.APP_LINKS_ENABLED] = enabled }
+        AppLinksComponent.applyState(appContext, enabled)
+        snapshot = snapshot.copy(appLinksEnabled = enabled)
     }
 
     /** 保存钉住的快捷表态（去重并限制最多 [MAX_PINNED_REACTIONS] 个）。 */
