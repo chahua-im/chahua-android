@@ -24,6 +24,13 @@ data class NetworkLogEntry(
     val error: String? = null,
     /** 失败响应体片段（已脱敏链接里的敏感参数）。 */
     val bodySnippet: String? = null,
+    /**
+     * 由 [NetworkLogStore] 分配的单调递增序号。
+     *
+     * 并发请求常在同一毫秒内完成，[timeMillis] 不足以唯一标识一条记录；
+     * 日志列表以它作为 LazyColumn 的稳定 key。
+     */
+    val seq: Long = 0L,
 )
 
 /**
@@ -39,13 +46,16 @@ object NetworkLogStore {
     private val lock = Any()
     private val _entries = MutableStateFlow<List<NetworkLogEntry>>(emptyList())
 
+    /** 进程内单调递增，清空缓冲后继续累加，保证 key 不会被复用。 */
+    private var nextSeq = 0L
+
     /** 最近的请求记录（旧 → 新）。 */
     val entries: StateFlow<List<NetworkLogEntry>> = _entries.asStateFlow()
 
     fun record(entry: NetworkLogEntry) {
         synchronized(lock) {
             while (buffer.size >= MAX_ENTRIES) buffer.removeFirst()
-            buffer.addLast(entry)
+            buffer.addLast(entry.copy(seq = nextSeq++))
             _entries.value = buffer.toList()
         }
     }

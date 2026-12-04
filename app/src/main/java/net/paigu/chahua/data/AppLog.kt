@@ -31,6 +31,13 @@ data class LogEntry(
     val level: LogLevelOption,
     val tag: String,
     val message: String,
+    /**
+     * 由 [AppLog] 分配的单调递增序号。
+     *
+     * 同一条消息可能在同一毫秒内重复出现，[timeMillis] + 内容不足以唯一标识记录；
+     * 日志列表以它作为 LazyColumn 的稳定 key。
+     */
+    val seq: Long = 0L,
 )
 
 /**
@@ -50,6 +57,9 @@ object AppLog {
     private val buffer = ArrayDeque<LogEntry>(MAX_ENTRIES)
     private val lock = Any()
     private val _entries = MutableStateFlow<List<LogEntry>>(emptyList())
+
+    /** 进程内单调递增，清空缓冲后继续累加，保证 key 不会被复用。 */
+    private var nextSeq = 0L
 
     /** 最近的应用日志（旧 → 新）。订阅方自己决定展示顺序。 */
     val entries: StateFlow<List<LogEntry>> = _entries.asStateFlow()
@@ -112,7 +122,7 @@ object AppLog {
                 entry
             }
             while (buffer.size >= MAX_ENTRIES) buffer.removeFirst()
-            buffer.addLast(trimmed)
+            buffer.addLast(trimmed.copy(seq = nextSeq++))
             _entries.value = buffer.toList()
         }
     }
