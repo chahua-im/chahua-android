@@ -65,4 +65,33 @@ class NetworkLogTest {
         assertEquals(true, text.contains("GET https://api.example.com/chats → 500 (42ms"))
         assertEquals(true, text.contains("HTTP 500"))
     }
+
+    /**
+     * 并发请求常在同一毫秒完成：时间戳会重复，序号必须唯一，
+     * 否则日志列表（LazyColumn）会因重复 key 抛 IllegalArgumentException 闪退。
+     */
+    @Test
+    fun `entries recorded in the same millisecond still get distinct sequence numbers`() {
+        NetworkLogStore.clear()
+        val sameMoment = 1_764_000_000_000L
+        repeat(3) {
+            NetworkLogStore.record(
+                NetworkLogEntry(
+                    timeMillis = sameMoment,
+                    method = "GET",
+                    url = "https://api.example.com/chats",
+                    status = 200,
+                    durationMs = 1,
+                    requestBytes = null,
+                    responseBytes = null,
+                ),
+            )
+        }
+
+        val recorded = NetworkLogStore.entries.value
+        assertEquals(3, recorded.size)
+        assertEquals(1, recorded.map { it.timeMillis }.toSet().size)
+        assertEquals(3, recorded.map { it.seq }.toSet().size)
+        assertEquals(recorded.map { it.seq }.sorted(), recorded.map { it.seq })
+    }
 }
