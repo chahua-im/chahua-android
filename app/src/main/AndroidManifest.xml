@@ -43,7 +43,7 @@
             </intent-filter>
             <!-- App Links：站内链接直接进 App（页面域 chahua.app，需部署
                  https://chahua.app/.well-known/assetlinks.json 才能免去选择浏览器）。
-                 覆盖消息永久链接 /m/ 与 Web 端会话深链 /chats/chat/。
+                 覆盖消息永久链接 /m/、Web 端会话深链 /chats/chat/ 与登录落地页 /landing。
                  邀请链接 /chats/join/ 由 InviteRedeemActivity 单独声明，避免同一路径
                  被两个 Activity 抢答（会出现二选一弹窗）。 -->
             <intent-filter android:autoVerify="true">
@@ -58,6 +58,21 @@
                     android:scheme="https"
                     android:host="chahua.app"
                     android:pathPrefix="/chats/chat/" />
+                <data
+                    android:scheme="https"
+                    android:host="chahua.app"
+                    android:pathPrefix="/landing" />
+            </intent-filter>
+            <!-- 登录链接的兜底 scheme：App Links 未验证（或链接是从别的 App、
+                 聊天窗口点开）时，`chahua://landing?token=…` 也能把登录态送进来。
+                 令牌必须形如 JWT，且由服务端校验通过后才落盘。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="chahua"
+                    android:host="landing" />
             </intent-filter>
         </activity>
 
