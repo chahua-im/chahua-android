@@ -16,13 +16,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -33,8 +37,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -48,6 +54,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,7 +70,9 @@ import net.paigu.chahua.ui.common.UserProfileDialog
 /**
  * 隐私首页：拉黑、好友验证、在线状态、已读回执四行摘要。
  *
- * 摘要全部消费服务端的绝对设置（异常计数来自 `exceptionCount`），
+ * 与 PWA 的 privacy-settings 页一致：每行独立加载，加载中显示 spinner，
+ * 失败时显示「加载失败，点击重试」并且点击只重试这一行、不跳转。
+ * 摘要全部消费服务端的绝对设置（例外计数来自 `exceptionCount`），
  * 不在客户端按已加载的好友列表推算。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -101,89 +111,156 @@ internal fun PrivacyScreen(
                 .padding(16.dp),
         ) {
             Card(modifier = Modifier.fillMaxWidth()) {
-                SettingsEntryRow(
+                PrivacySummaryRow(
                     icon = Icons.Filled.Block,
                     title = stringResource(R.string.privacy_blocked_users),
-                    subtitle = when {
-                        state.blocksLoading && state.blocks.isEmpty() ->
-                            stringResource(R.string.settings_loading)
-                        state.blocksFailed -> stringResource(R.string.privacy_load_failed)
-                        state.blocks.isEmpty() -> stringResource(R.string.privacy_none)
-                        else -> stringResource(R.string.privacy_blocked_count, state.blocks.size)
-                    },
-                    onClick = onOpenBlocks,
+                    summary = blocksSummary(state),
+                    onNavigate = onOpenBlocks,
+                    onRetry = viewModel::loadBlocks,
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                SettingsEntryRow(
+                PrivacySummaryRow(
                     icon = Icons.Filled.PersonAdd,
                     title = stringResource(R.string.settings_friend_verification),
-                    subtitle = friendModeSummary(state.friendMode),
-                    onClick = onOpenFriendVerification,
+                    summary = friendSummary(state.friend),
+                    onNavigate = onOpenFriendVerification,
+                    onRetry = viewModel::loadFriendSettings,
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                SettingsEntryRow(
+                PrivacySummaryRow(
                     icon = Icons.Filled.Visibility,
                     title = stringResource(R.string.privacy_presence),
-                    subtitle = presenceSummary(state),
-                    onClick = onOpenPresence,
+                    summary = presenceSummary(state),
+                    onNavigate = onOpenPresence,
+                    onRetry = viewModel::loadPresence,
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                SettingsEntryRow(
+                PrivacySummaryRow(
                     icon = Icons.Filled.VisibilityOff,
                     title = stringResource(R.string.privacy_receipts_title),
-                    subtitle = receiptSummary(state),
-                    onClick = onOpenReceipts,
+                    summary = receiptSummary(state),
+                    onNavigate = onOpenReceipts,
+                    onRetry = viewModel::loadReceipt,
                 )
             }
         }
     }
 }
 
-@Composable
-private fun friendModeSummary(mode: String?): String = when (mode) {
-    null -> stringResource(R.string.settings_loading)
-    "direct" -> stringResource(R.string.friend_verification_mode_direct)
-    "need_message" -> stringResource(R.string.friend_verification_mode_need_message)
-    "question" -> stringResource(R.string.friend_verification_mode_question)
-    "forbid" -> stringResource(R.string.friend_verification_mode_forbid)
-    else -> stringResource(R.string.settings_loading)
+/** 摘要行的三种状态：加载中 / 加载失败 / 具体取值。 */
+private sealed interface SummaryState {
+    data object Loading : SummaryState
+    data object Failed : SummaryState
+    data class Value(val text: String) : SummaryState
 }
 
+/**
+ * 一行摘要：加载中给 spinner，失败给「加载失败，点击重试」并改成重试当前行，
+ * 成功后才允许跳到子页面（与 PWA 的 `[routerLink]="error() ? null : …"` 一致）。
+ */
 @Composable
-private fun presenceSummary(state: PrivacyUiState): String {
-    if (state.presenceFailed) return stringResource(R.string.privacy_load_failed)
-    val settings = state.presence ?: return stringResource(R.string.settings_loading)
-    val label = stringResource(
-        when (settings.visibility) {
-            "friends" -> R.string.privacy_presence_friends
-            "nobody" -> R.string.privacy_presence_nobody
-            else -> R.string.privacy_presence_everyone
+private fun PrivacySummaryRow(
+    icon: ImageVector,
+    title: String,
+    summary: SummaryState,
+    onNavigate: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    SettingsEntryRow(
+        icon = icon,
+        title = title,
+        subtitle = when (summary) {
+            SummaryState.Loading -> null
+            SummaryState.Failed -> stringResource(R.string.privacy_row_load_failed)
+            is SummaryState.Value -> summary.text
         },
-    )
-    return if (settings.exceptionCount > 0) {
-        "$label · ${stringResource(R.string.privacy_exception_count, settings.exceptionCount)}"
-    } else {
-        label
-    }
-}
-
-@Composable
-private fun receiptSummary(state: PrivacyUiState): String {
-    if (state.receiptFailed) return stringResource(R.string.privacy_load_failed)
-    val settings = state.receipt ?: return stringResource(R.string.settings_loading)
-    val label = stringResource(
-        if (settings.visibility == "nobody") {
-            R.string.privacy_receipts_off
+        onClick = if (summary is SummaryState.Failed) onRetry else onNavigate,
+        trailing = if (summary is SummaryState.Loading) {
+            {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                )
+            }
         } else {
-            R.string.privacy_receipts_on
+            null
         },
     )
-    return if (settings.exceptionCount > 0) {
-        "$label · ${stringResource(R.string.privacy_exception_count, settings.exceptionCount)}"
+}
+
+@Composable
+private fun blocksSummary(state: PrivacyUiState): SummaryState = when {
+    state.blocksFailed -> SummaryState.Failed
+    !state.blocksLoaded -> SummaryState.Loading
+    state.blocks.isEmpty() -> SummaryState.Value(stringResource(R.string.privacy_none))
+    else -> SummaryState.Value(
+        stringResource(R.string.privacy_blocked_count, state.blocks.size),
+    )
+}
+
+@Composable
+private fun friendSummary(friend: FriendVerificationUiState): SummaryState = when {
+    friend.failed -> SummaryState.Failed
+    !friend.loaded -> SummaryState.Loading
+    else -> SummaryState.Value(friendModeLabel(friend.applied.mode))
+}
+
+@Composable
+private fun friendModeLabel(mode: String): String = stringResource(
+    when (mode) {
+        FriendVerificationMode.NEED_MESSAGE -> R.string.friend_verification_mode_need_message
+        FriendVerificationMode.QUESTION -> R.string.friend_verification_mode_question
+        FriendVerificationMode.FORBID -> R.string.friend_verification_mode_forbid
+        else -> R.string.friend_verification_mode_direct
+    },
+)
+
+@Composable
+private fun presenceSummary(state: PrivacyUiState): SummaryState {
+    val settings = state.presence
+    return when {
+        state.presenceFailed -> SummaryState.Failed
+        settings == null -> SummaryState.Loading
+        else -> {
+            val label = stringResource(
+                when (settings.visibility) {
+                    "friends" -> R.string.privacy_presence_friends
+                    "nobody" -> R.string.privacy_presence_nobody
+                    else -> R.string.privacy_presence_everyone
+                },
+            )
+            SummaryState.Value(withExceptionCount(label, settings.exceptionCount))
+        }
+    }
+}
+
+@Composable
+private fun receiptSummary(state: PrivacyUiState): SummaryState {
+    val settings = state.receipt
+    return when {
+        state.receiptFailed -> SummaryState.Failed
+        settings == null -> SummaryState.Loading
+        else -> {
+            val label = stringResource(
+                if (settings.visibility == "nobody") {
+                    R.string.privacy_receipts_off
+                } else {
+                    R.string.privacy_receipts_on
+                },
+            )
+            SummaryState.Value(withExceptionCount(label, settings.exceptionCount))
+        }
+    }
+}
+
+/** 「所有人 （2 个例外）」：例外计数由服务端给出，0 时不追加。 */
+@Composable
+private fun withExceptionCount(label: String, exceptionCount: Long): String =
+    if (exceptionCount > 0) {
+        "$label ${stringResource(R.string.privacy_exception_count, exceptionCount)}"
     } else {
         label
     }
-}
 
 /** 拉黑列表：每行显示昵称与解除入口，点击头像/行打开资料页。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -194,8 +271,16 @@ internal fun BlockedUsersScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     var profileUser by remember { mutableStateOf<MemberSummaryDto?>(null) }
+    val context = LocalContext.current
 
     LaunchedEffect(Unit) { viewModel.loadBlocks() }
+    // 解除拉黑是页内唯一会失败的操作：结果用 Toast 提示，列表按成功/失败各自更新。
+    LaunchedEffect(state.message) {
+        state.message?.let {
+            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            viewModel.dismissMessage()
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -290,7 +375,12 @@ internal fun BlockedUsersScreen(
     }
 }
 
-/** 在线状态可见性设置 + 例外。 */
+/**
+ * 在线状态可见性设置 + 例外。
+ *
+ * 与 PWA 的 presence-settings 页一致：选项带图标，保存中 / 保存失败可重试 /
+ * 「已保存」统一落在卡片底部的状态行，说明文案用双方互惠的措辞。
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PresenceSettingsScreen(
@@ -315,31 +405,152 @@ internal fun PresenceSettingsScreen(
             )
         },
     ) { padding ->
-        PrivacySettingsBody(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            loading = state.presenceLoading && state.presence == null,
-            failed = state.presenceFailed,
-            retry = { viewModel.loadPresence() },
-            options = listOf(
-                "everyone" to stringResource(R.string.privacy_presence_everyone),
-                "friends" to stringResource(R.string.privacy_presence_friends),
-                "nobody" to stringResource(R.string.privacy_presence_nobody),
-            ),
-            selected = state.presence?.visibility ?: "everyone",
-            saving = state.presenceSaving,
-            note = stringResource(R.string.privacy_presence_note),
-            onSelect = viewModel::setPresenceVisibility,
-        ) {
-            PrivacyExceptionsSection(
-                kind = PrivacyExceptionKind.PRESENCE,
-                state = state,
-                viewModel = viewModel,
+        when {
+            state.presenceLoading && state.presence == null -> {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+            state.presenceFailed -> {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.privacy_load_failed),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    TextButton(onClick = { viewModel.loadPresence() }) {
+                        Text(stringResource(R.string.retry))
+                    }
+                }
+            }
+            else -> {
+                val selected = state.presence?.visibility
+                val enabled = !state.presenceSaving
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Card(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                        PresenceOptionRow(
+                            label = stringResource(R.string.privacy_presence_everyone),
+                            icon = Icons.Filled.Visibility,
+                            selected = selected == "everyone",
+                            enabled = enabled,
+                            onSelect = { viewModel.choosePresenceVisibility("everyone") },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        PresenceOptionRow(
+                            label = stringResource(R.string.privacy_presence_friends),
+                            icon = Icons.Filled.Group,
+                            selected = selected == "friends",
+                            enabled = enabled,
+                            onSelect = { viewModel.choosePresenceVisibility("friends") },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        PresenceOptionRow(
+                            label = stringResource(R.string.privacy_presence_nobody),
+                            icon = Icons.Filled.VisibilityOff,
+                            selected = selected == "nobody",
+                            enabled = enabled,
+                            onSelect = { viewModel.choosePresenceVisibility("nobody") },
+                        )
+                        Text(
+                            text = stringResource(R.string.privacy_presence_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                        PrivacySaveStatus(
+                            saving = state.presenceSaving,
+                            failed = state.presenceSaveFailed,
+                            saved = state.presenceSaved,
+                            onRetry = viewModel::retryPresenceSave,
+                        )
+                    }
+                    PrivacyExceptionsSection(
+                        kind = PrivacyExceptionKind.PRESENCE,
+                        state = state,
+                        viewModel = viewModel,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PresenceOptionRow(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    enabled: Boolean,
+    onSelect: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onSelect)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        RadioButton(selected = selected, onClick = onSelect, enabled = enabled)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+/** 保存状态行：保存中 / 保存失败（可重试）/ 已保存，与 PWA 的 save-status 行一致。 */
+@Composable
+private fun PrivacySaveStatus(
+    saving: Boolean,
+    failed: Boolean,
+    saved: Boolean,
+    onRetry: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when {
+            saving -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            failed -> {
+                Text(
+                    text = stringResource(R.string.privacy_save_failed_retry),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onRetry) {
+                    Text(stringResource(R.string.retry))
+                }
+            }
+            saved -> Text(
+                text = stringResource(R.string.privacy_saved),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
 }
 
-/** 已读回执可见性设置 + 例外。 */
+/**
+ * 已读回执设置 + 例外。
+ *
+ * 与 PWA 的 read-receipt-settings 页一致：用单个开关表达「私聊可见」
+ * （开启 = friends，关闭 = nobody），保存失败保留状态行重试。
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ReadReceiptSettingsScreen(
@@ -364,101 +575,86 @@ internal fun ReadReceiptSettingsScreen(
             )
         },
     ) { padding ->
-        PrivacySettingsBody(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            loading = state.receiptLoading && state.receipt == null,
-            failed = state.receiptFailed,
-            retry = { viewModel.loadReceipt() },
-            options = listOf(
-                "friends" to stringResource(R.string.privacy_receipts_on),
-                "nobody" to stringResource(R.string.privacy_receipts_off),
-            ),
-            selected = state.receipt?.visibility ?: "friends",
-            saving = state.receiptSaving,
-            note = stringResource(R.string.privacy_receipts_note),
-            onSelect = viewModel::setReceiptVisibility,
-        ) {
-            PrivacyExceptionsSection(
-                kind = PrivacyExceptionKind.READ_RECEIPTS,
-                state = state,
-                viewModel = viewModel,
-            )
-        }
-    }
-}
-
-@Composable
-private fun PrivacySettingsBody(
-    modifier: Modifier,
-    loading: Boolean,
-    failed: Boolean,
-    retry: () -> Unit,
-    options: List<Pair<String, String>>,
-    selected: String,
-    saving: Boolean,
-    note: String,
-    onSelect: (String) -> Unit,
-    exceptions: @Composable () -> Unit,
-) {
-    if (loading) {
-        Box(modifier = modifier, contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
-        return
-    }
-    if (failed) {
-        Column(
-            modifier = modifier.padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Text(
-                text = stringResource(R.string.privacy_load_failed),
-                color = MaterialTheme.colorScheme.error,
-            )
-            TextButton(onClick = retry) { Text(stringResource(R.string.retry)) }
-        }
-        return
-    }
-
-    Column(modifier = modifier.verticalScroll(rememberScrollState())) {
-        Card(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-            options.forEach { (value, label) ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = !saving) { onSelect(value) }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+        when {
+            state.receiptLoading && state.receipt == null -> {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    RadioButton(
-                        selected = value == selected,
-                        onClick = { onSelect(value) },
-                        enabled = !saving,
+                    CircularProgressIndicator()
+                }
+            }
+            state.receiptFailed -> {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.privacy_load_failed),
+                        color = MaterialTheme.colorScheme.error,
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(label, style = MaterialTheme.typography.bodyLarge)
-                    Spacer(modifier = Modifier.weight(1f))
-                    if (saving && value == selected) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    TextButton(onClick = { viewModel.loadReceipt() }) {
+                        Text(stringResource(R.string.retry))
                     }
                 }
             }
-            Text(
-                text = note,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
+            else -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Card(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.privacy_receipts_title),
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Switch(
+                                checked = state.receipt?.visibility == "friends",
+                                onCheckedChange = viewModel::setReceiptEnabled,
+                                enabled = !state.receiptSaving,
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.privacy_receipts_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                        PrivacySaveStatus(
+                            saving = state.receiptSaving,
+                            failed = state.receiptSaveFailed,
+                            saved = false,
+                            onRetry = viewModel::retryReceiptSave,
+                        )
+                    }
+                    PrivacyExceptionsSection(
+                        kind = PrivacyExceptionKind.READ_RECEIPTS,
+                        state = state,
+                        viewModel = viewModel,
+                    )
+                }
+            }
         }
-        exceptions()
     }
 }
 
 /**
  * 隐私例外区：按好友覆盖全局策略。
  *
- * 保存语义与 PWA 一致：选「分享/隐藏」写入覆盖值，点删除写回 `inherit`。
+ * 与 PWA 的 privacy-exceptions 一致：
+ * - 行内「移除」把覆盖值写回 `inherit`；
+ * - 点行或从选择器里挑好友后弹出「始终分享 / 始终隐藏」单选，未选不能保存；
+ * - 保存失败只在底部提示「保存失败，请重试」，选择器保持打开方便重试。
  */
 @Composable
 private fun PrivacyExceptionsSection(
@@ -468,8 +664,11 @@ private fun PrivacyExceptionsSection(
 ) {
     val rows = state.exceptions[kind]
     val failed = state.exceptionsFailed[kind] == true
+    val saveFailed = state.exceptionsSaveFailed[kind] == true
+    val busy = state.exceptionBusy.isNotEmpty()
     var pickerOpen by rememberSaveable(kind) { mutableStateOf(false) }
     var editingUser by remember { mutableStateOf<MemberSummaryDto?>(null) }
+    var editingShare by remember { mutableStateOf<Boolean?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
@@ -483,7 +682,7 @@ private fun PrivacyExceptionsSection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable {
+                    .clickable(enabled = !busy && rows != null) {
                         pickerOpen = true
                         viewModel.loadFriends()
                     }
@@ -504,7 +703,10 @@ private fun PrivacyExceptionsSection(
                 PrivacyExceptionRow(
                     row = row,
                     busy = viewModel.exceptionBusyKey(kind, row.user.uid) in state.exceptionBusy,
-                    onEdit = { editingUser = row.user },
+                    onEdit = {
+                        editingUser = row.user
+                        editingShare = row.share
+                    },
                     onRemove = { viewModel.setException(kind, row.user, null) },
                 )
             }
@@ -548,7 +750,7 @@ private fun PrivacyExceptionsSection(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { confirmClear = true }
+                        .clickable(enabled = !busy) { confirmClear = true }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -570,56 +772,85 @@ private fun PrivacyExceptionsSection(
                 }
             }
         }
+        if (saveFailed) {
+            Text(
+                text = stringResource(R.string.privacy_save_failed_retry),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+            )
+        }
     }
 
+    // 先声明选择器、再声明编辑弹窗：Compose 的 Dialog 按组合顺序叠放，
+    // 后组合的在最上层，保证「挑好友 → 选分享/隐藏」时编辑弹窗压在选择器上面。
+    if (pickerOpen) {
+        FriendPickerDialog(
+            state = state,
+            existing = rows.orEmpty().mapTo(HashSet()) { it.user.uid },
+            busy = busy,
+            saveFailed = saveFailed,
+            onRefresh = { viewModel.loadFriends() },
+            onPick = { user ->
+                editingUser = user
+                editingShare = null
+            },
+            onDismiss = { pickerOpen = false },
+        )
+    }
+
+    // 编辑弹窗：单选「始终分享 / 始终隐藏」，未选时不能保存（PWA 的 confirm handler）。
     editingUser?.let { user ->
         AlertDialog(
-            onDismissRequest = { editingUser = null },
+            onDismissRequest = {
+                editingUser = null
+                editingShare = null
+            },
             title = {
                 Text(
                     text = user.username?.takeIf { it.isNotBlank() } ?: user.uid.toString(),
                 )
             },
-            text = { Text(stringResource(R.string.privacy_exceptions_edit_hint)) },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    ExceptionChoiceRow(
+                        label = stringResource(R.string.privacy_exceptions_share),
+                        selected = editingShare == true,
+                        onClick = { editingShare = true },
+                    )
+                    ExceptionChoiceRow(
+                        label = stringResource(R.string.privacy_exceptions_hide),
+                        selected = editingShare == false,
+                        onClick = { editingShare = false },
+                    )
+                }
+            },
             confirmButton = {
                 TextButton(
+                    enabled = editingShare != null && !busy,
                     onClick = {
-                        viewModel.setException(kind, user, true)
+                        val share = editingShare ?: return@TextButton
+                        viewModel.setException(kind, user, share) {
+                            // 只有写入成功才收起选择器；失败时留在原地重试。
+                            pickerOpen = false
+                        }
                         editingUser = null
+                        editingShare = null
                     },
                 ) {
-                    Text(stringResource(R.string.privacy_exceptions_share))
+                    Text(stringResource(R.string.friend_verification_save))
                 }
             },
             dismissButton = {
-                Row {
-                    TextButton(
-                        onClick = {
-                            viewModel.setException(kind, user, false)
-                            editingUser = null
-                        },
-                    ) {
-                        Text(stringResource(R.string.privacy_exceptions_hide))
-                    }
-                    TextButton(onClick = { editingUser = null }) {
-                        Text(stringResource(R.string.settings_cancel))
-                    }
+                TextButton(
+                    onClick = {
+                        editingUser = null
+                        editingShare = null
+                    },
+                ) {
+                    Text(stringResource(R.string.settings_cancel))
                 }
             },
-        )
-    }
-
-    if (pickerOpen) {
-        FriendPickerDialog(
-            state = state,
-            existing = rows.orEmpty().mapTo(HashSet()) { it.user.uid },
-            busy = state.exceptionBusy.isNotEmpty(),
-            onRefresh = { viewModel.loadFriends() },
-            onPick = { user ->
-                pickerOpen = false
-                editingUser = user
-            },
-            onDismiss = { pickerOpen = false },
         )
     }
 
@@ -627,7 +858,6 @@ private fun PrivacyExceptionsSection(
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text(stringResource(R.string.privacy_exceptions_clear_title)) },
-            text = { Text(stringResource(R.string.privacy_exceptions_clear_message)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -636,7 +866,7 @@ private fun PrivacyExceptionsSection(
                     },
                 ) {
                     Text(
-                        text = stringResource(R.string.privacy_exceptions_clear),
+                        text = stringResource(R.string.settings_delete),
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -651,6 +881,25 @@ private fun PrivacyExceptionsSection(
 }
 
 @Composable
+private fun ExceptionChoiceRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+@Composable
 private fun PrivacyExceptionRow(
     row: PrivacyException,
     busy: Boolean,
@@ -661,7 +910,7 @@ private fun PrivacyExceptionRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = !busy, onClick = onEdit)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         UserAvatar(
@@ -688,12 +937,8 @@ private fun PrivacyExceptionRow(
         if (busy) {
             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
         } else {
-            IconButton(onClick = onRemove) {
-                Icon(
-                    Icons.Filled.RemoveCircleOutline,
-                    contentDescription = stringResource(R.string.privacy_exceptions_remove),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            TextButton(onClick = onRemove) {
+                Text(stringResource(R.string.privacy_exceptions_remove))
             }
         }
     }
@@ -705,6 +950,7 @@ private fun FriendPickerDialog(
     state: PrivacyUiState,
     existing: Set<Int>,
     busy: Boolean,
+    saveFailed: Boolean,
     onRefresh: () -> Unit,
     onPick: (MemberSummaryDto) -> Unit,
     onDismiss: () -> Unit,
@@ -720,7 +966,7 @@ private fun FriendPickerDialog(
         title = { Text(stringResource(R.string.privacy_exceptions_add)) },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                androidx.compose.material3.OutlinedTextField(
+                OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.fillMaxWidth(),
@@ -793,6 +1039,13 @@ private fun FriendPickerDialog(
                         }
                     }
                 }
+                if (saveFailed) {
+                    Text(
+                        text = stringResource(R.string.privacy_save_failed_retry),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
         },
         confirmButton = {
@@ -801,4 +1054,256 @@ private fun FriendPickerDialog(
             }
         },
     )
+}
+
+/**
+ * 好友验证设置：与 PWA 的 friend-verification 页一致。
+ *
+ * - 非「回答问题」模式选中即保存；
+ * - 问题模式由顶栏「保存」提交，保存成功后回到上一页；
+ * - 保存失败只留「保存失败，请重试」，离开前对未保存修改二次确认。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun FriendVerificationScreen(
+    viewModel: PrivacyViewModel,
+    onBack: () -> Unit,
+) {
+    val state by viewModel.uiState.collectAsState()
+    val friend = state.friend
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) { viewModel.loadFriendSettings() }
+
+    // 问题模式保存成功后离开本页：与 PWA 保存后 `panels.back()` 一致。
+    LaunchedEffect(friend.saved, friend.draft.mode) {
+        if (friend.saved && friend.draft.mode == FriendVerificationMode.QUESTION) onBack()
+    }
+
+    val requestLeave: () -> Unit = {
+        when {
+            friend.saving -> Unit
+            friend.dirty -> confirmDiscard = true
+            else -> onBack()
+        }
+    }
+    BackHandler(onBack = requestLeave)
+
+    val questionMode = friend.draft.mode == FriendVerificationMode.QUESTION
+    val canSave = !friend.loading && !friend.failed && !friend.saving &&
+        friend.dirty && (!questionMode || friend.questionValid)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.settings_friend_verification)) },
+                navigationIcon = {
+                    IconButton(onClick = requestLeave) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.settings_back),
+                        )
+                    }
+                },
+                actions = {
+                    if (questionMode && !friend.loading && !friend.failed) {
+                        TextButton(onClick = viewModel::saveFriendSettings, enabled = canSave) {
+                            if (friend.saving) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text(stringResource(R.string.friend_verification_save))
+                            }
+                        }
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        when {
+            friend.loading -> {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+            friend.failed -> {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.friend_verification_load_failed),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    TextButton(onClick = viewModel::loadFriendSettings) {
+                        Text(stringResource(R.string.retry))
+                    }
+                }
+            }
+            else -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                ) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        FriendVerificationMode.ALL.forEachIndexed { index, option ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !friend.saving) {
+                                        viewModel.chooseFriendMode(option)
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = friendModeIcon(option),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                RadioButton(
+                                    selected = friend.draft.mode == option,
+                                    onClick = { viewModel.chooseFriendMode(option) },
+                                    enabled = !friend.saving,
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = friendModeLabel(option),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                            }
+                            if (index < FriendVerificationMode.ALL.lastIndex) {
+                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(friendModeDescription(friend.draft.mode)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    if (questionMode) {
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Text(
+                            text = stringResource(R.string.friend_verification_question_label),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = friend.draft.question,
+                            onValueChange = viewModel::editFriendQuestion,
+                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = {
+                                Text(stringResource(R.string.friend_verification_question_hint))
+                            },
+                            enabled = !friend.saving,
+                            supportingText = {
+                                if (!friend.questionValid) {
+                                    Text(
+                                        text = stringResource(R.string.friend_verification_question_required),
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            },
+                            minLines = 2,
+                        )
+                    }
+
+                    FriendVerificationStatus(
+                        friend = friend,
+                        questionMode = questionMode,
+                        onRetry = viewModel::saveFriendSettings,
+                    )
+                }
+            }
+        }
+    }
+
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text(stringResource(R.string.friend_verification_discard_title)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDiscard = false
+                        viewModel.discardFriendDraft()
+                        onBack()
+                    },
+                ) {
+                    Text(
+                        text = stringResource(R.string.friend_verification_discard),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscard = false }) {
+                    Text(stringResource(R.string.settings_cancel))
+                }
+            },
+        )
+    }
+}
+
+/** 保存状态条：保存中 / 保存失败（非问题模式可重试）/ 已保存。 */
+@Composable
+private fun FriendVerificationStatus(
+    friend: FriendVerificationUiState,
+    questionMode: Boolean,
+    onRetry: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when {
+            friend.saving -> {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            }
+            friend.saveFailed -> {
+                Text(
+                    text = stringResource(R.string.privacy_save_failed_retry),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!questionMode) {
+                    TextButton(onClick = onRetry) {
+                        Text(stringResource(R.string.retry))
+                    }
+                }
+            }
+            friend.saved -> {
+                Text(
+                    text = stringResource(R.string.privacy_saved),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+private fun friendModeIcon(mode: String): ImageVector = when (mode) {
+    FriendVerificationMode.NEED_MESSAGE -> Icons.Filled.Chat
+    FriendVerificationMode.QUESTION -> Icons.Filled.HelpOutline
+    FriendVerificationMode.FORBID -> Icons.Filled.Block
+    else -> Icons.Filled.PersonAdd
+}
+
+private fun friendModeDescription(mode: String): Int = when (mode) {
+    FriendVerificationMode.NEED_MESSAGE -> R.string.friend_verification_desc_need_message
+    FriendVerificationMode.QUESTION -> R.string.friend_verification_desc_question
+    FriendVerificationMode.FORBID -> R.string.friend_verification_desc_forbid
+    else -> R.string.friend_verification_desc_direct
 }

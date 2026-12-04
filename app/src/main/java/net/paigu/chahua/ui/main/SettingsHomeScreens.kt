@@ -373,6 +373,8 @@ internal fun SettingsEntryRow(
     title: String,
     subtitle: String? = null,
     onClick: () -> Unit,
+    /** 右侧附加内容（如加载 spinner）；勾选箭头始终在最后。 */
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -401,6 +403,7 @@ internal fun SettingsEntryRow(
                 )
             }
         }
+        trailing?.invoke()
         Icon(
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = null,
@@ -408,3 +411,4 @@ internal fun SettingsEntryRow(
         )
     }
 }
+

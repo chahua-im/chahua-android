@@ -36,14 +36,6 @@ data class CacheUiState(
     val message: String? = null,
 )
 
-data class FriendVerificationUiState(
-    val loading: Boolean = false,
-    val saving: Boolean = false,
-    val mode: String = "direct",
-    val question: String = "",
-    val message: String? = null,
-)
-
 data class UpdateUiState(
     val checking: Boolean = false,
     val updateAvailable: Boolean = false,
@@ -60,10 +52,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     private val _cacheState = MutableStateFlow(CacheUiState())
     val cacheState: StateFlow<CacheUiState> = _cacheState.asStateFlow()
-
-    private val _friendVerificationState = MutableStateFlow(FriendVerificationUiState())
-    val friendVerificationState: StateFlow<FriendVerificationUiState> =
-        _friendVerificationState.asStateFlow()
 
     private val _updateState = MutableStateFlow(UpdateUiState())
     val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
@@ -418,30 +406,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    /** 拉取当前用户的好友验证设置。 */
-    fun loadFriendVerification() {
-        if (_friendVerificationState.value.loading) return
-        viewModelScope.launch {
-            _friendVerificationState.value = _friendVerificationState.value.copy(
-                loading = true,
-                message = null,
-            )
-            runCatching { AppGraph.api.friendSettings() }
-                .onSuccess { settings ->
-                    _friendVerificationState.value = FriendVerificationUiState(
-                        mode = settings.mode,
-                        question = settings.question.orEmpty(),
-                    )
-                }
-                .onFailure {
-                    _friendVerificationState.value = _friendVerificationState.value.copy(
-                        loading = false,
-                        message = getString(R.string.friend_verification_load_failed),
-                    )
-                }
-        }
-    }
-
     /** 删除列表中的某个服务器；若删除的是当前地址则自动切换到剩余第一个并重连。 */
     fun removeServerUrl(url: String) {
         viewModelScope.launch {
@@ -469,41 +433,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
         }
-    }
-
-    /** 保存好友验证设置（mode: direct | need_message | question | forbid）。 */
-    fun saveFriendVerification(mode: String, question: String) {
-        if (_friendVerificationState.value.saving) return
-        viewModelScope.launch {
-            _friendVerificationState.value = _friendVerificationState.value.copy(
-                saving = true,
-                mode = mode,
-                question = question,
-                message = null,
-            )
-            runCatching {
-                AppGraph.api.updateFriendSettings(
-                    mode = mode,
-                    question = if (mode == "question") question.trim() else null,
-                )
-            }
-                .onSuccess {
-                    _friendVerificationState.value = _friendVerificationState.value.copy(
-                        saving = false,
-                        message = getString(R.string.friend_verification_saved),
-                    )
-                }
-                .onFailure {
-                    _friendVerificationState.value = _friendVerificationState.value.copy(
-                        saving = false,
-                        message = getString(R.string.friend_verification_save_failed, it.message),
-                    )
-                }
-        }
-    }
-
-    fun dismissFriendVerificationMessage() {
-        _friendVerificationState.value = _friendVerificationState.value.copy(message = null)
     }
 
     fun loadCacheSize() {
