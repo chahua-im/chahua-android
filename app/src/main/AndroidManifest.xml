@@ -169,6 +169,26 @@
                 <data android:mimeType="video/*" />
                 <data android:mimeType="*/*" />
             </intent-filter>
+            <!-- 「打开方式」入口：不少应用（文件管理器、QQ 的文件详情、各种校验工具）不是
+                 分享文件，而是发 ACTION_VIEW + content:// 让用户挑一个应用打开。
+                 没有这组过滤器时茶话不会出现在那个列表里，只能走分享面板。
+                 只登记常见的媒体/文档类型，避免出现在“打开安装包”之类不相干的候选里。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:scheme="content"
+                    android:mimeType="image/*" />
+                <data
+                    android:scheme="content"
+                    android:mimeType="video/*" />
+                <data
+                    android:scheme="content"
+                    android:mimeType="audio/*" />
+                <data
+                    android:scheme="content"
+                    android:mimeType="application/*" />
+            </intent-filter>
         </activity>
 
         <activity
