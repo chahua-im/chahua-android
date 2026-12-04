@@ -583,6 +583,10 @@
     <string name="chat_code_copy">Copy code</string>
     <string name="chat_code_copied">Code copied</string>
 
+    <!-- 长消息折叠（chahua-android#99）：正文超过渲染行数上限时的气泡 chrome -->
+    <string name="chat_message_fold_more">More</string>
+    <string name="chat_message_fold_less">Less</string>
+
     <string name="chat_forward">Forward</string>
     <string name="chat_select">Select</string>
     <string name="chat_forward_unknown_user">Unknown user</string>
