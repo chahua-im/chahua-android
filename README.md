@@ -54,7 +54,8 @@ cd chahua-android
 ./gradlew assembleDebug
 ```
 
-> Release 包需要自行配置签名，配置后执行 `./gradlew assembleRelease`。
+> Release（以及配好证书后的 debug）包的签名来自环境变量或 `~/.gradle/gradle.properties`，
+> 仓库里不放 keystore 和口令。变量清单、PKCS12 口令陷阱与 CI 行为见 [docs/signing.md](docs/signing.md)。
 
 ## 技术栈
 

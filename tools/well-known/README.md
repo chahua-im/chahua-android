@@ -41,3 +41,24 @@ adb shell pm verify-app-links --re-verify net.paigu.chahua
 ```
 
 未验证时功能不会崩：链接仍会被系统投递给 App（走应用选择器），只是不能默认直达。
+
+## 候选端点（还能接哪些）
+
+PWA 路由（`pwa/src/app/app.routes.ts`）里已经存在、但 App 还没接的路径。
+接一条的成本固定在三处：`AndroidManifest.xml` 加 `<data>`、`ui/share/DeepLinks.kt` 解析、
+`ui/splash/SplashActivity.kt` 路由到目标页（外加目标页的入口参数与解析单测）。
+
+| 链接形态 | 行为 | App 侧现状 | 优先级 |
+|---|---|---|---|
+| `/chats/chat/{chatId}/pins` | 打开会话并展开置顶消息 | `ChatActivity` 已有置顶页，只差入口参数 | 高 |
+| `/chats/chat/{chatId}/thread/{root}/pins` | 话题内置顶 | 同上（带话题作用域） | 高 |
+| `/chats/saved` | 打开收藏消息 | `MainActivity` 设置页里有收藏屏，需要外部入口 | 高 |
+| `/chats/chat/{chatId}/message/{mid}/forwarded[/{bundleId}]` | 打开展开后的转发记录 | `ForwardedRecordsActivity.createIntent` 已存在 | 中 |
+| `/chats/saved/{savedId}/forwarded[/{bundleId}]` | 收藏消息的转发记录 | 同上，来源是收藏而非会话 | 中 |
+| `/profile/{uid}` | 打开用户资料 | 有 `UserProfileDialog`，需按 uid 拉资料 | 中 |
+| `/profile/{uid}/request/{requestId}` | 好友申请卡片 | 同上，多一个申请 id | 低 |
+| `/chats/friends`、`/chats/friends/archived-requests` | 好友 tab / 验证记录 | 无实体参数，价值接近"打开 App" | 低 |
+
+不建议接：`/settings/**`、`/media`、`/search`、`/sticker/{id}`、`/stickers/{packId}` —— 这些是
+面板式内部路由，没有对外分享语义，接进 App Links 等于把内部导航暴露成外部入口。
+
