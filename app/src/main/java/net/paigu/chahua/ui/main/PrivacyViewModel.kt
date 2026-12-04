@@ -89,9 +89,14 @@ data class PrivacyUiState(
     val presenceSaved: Boolean = false,
     val presenceSaveFailed: Boolean = false,
     val receipt: ReadReceiptSettingsResponse? = null,
+    /** 服务端已确认的已读回执设置：保存失败时回滚到这里。 */
+    val receiptApplied: ReadReceiptSettingsResponse? = null,
+    /** 最近一次请求保存的可见性：保存失败后「重试」重新提交它。 */
+    val receiptRequested: String? = null,
     val receiptLoading: Boolean = false,
     val receiptFailed: Boolean = false,
     val receiptSaving: Boolean = false,
+    val receiptSaveFailed: Boolean = false,
     /** key 为 [PrivacyExceptionKind]；null 表示尚未加载。 */
     val exceptions: Map<String, List<PrivacyException>> = emptyMap(),
     val exceptionsFailed: Map<String, Boolean> = emptyMap(),
@@ -363,7 +368,16 @@ class PrivacyViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(receiptLoading = true, receiptFailed = false)
             runCatching { api.readReceiptSettings() }
-                .onSuccess { _uiState.value = _uiState.value.copy(receiptLoading = false, receipt = it) }
+                .onSuccess {
+                    _uiState.value = _uiState.value.copy(
+                        receiptLoading = false,
+                        receipt = it,
+                        receiptApplied = it,
+                        receiptRequested = it.visibility,
+                        receiptSaving = false,
+                        receiptSaveFailed = false,
+                    )
+                }
                 .onFailure {
                     _uiState.value = _uiState.value.copy(receiptLoading = false, receiptFailed = true)
                 }
@@ -371,26 +385,48 @@ class PrivacyViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /** 开关语义（与 PWA 的 toggle 一致）：开启 = friends，关闭 = nobody。 */
+    fun setReceiptEnabled(enabled: Boolean) {
+        setReceiptVisibility(if (enabled) "friends" else "nobody")
+    }
+
     fun setReceiptVisibility(visibility: String) {
         val current = _uiState.value
-        if (current.receiptSaving) return
+        if (current.receiptSaving || current.receiptLoading) return
+        if (visibility == current.receipt?.visibility) return
         viewModelScope.launch {
             _uiState.value = current.copy(
                 receiptSaving = true,
+                receiptRequested = visibility,
                 receipt = current.receipt?.copy(visibility = visibility),
+                receiptSaveFailed = false,
             )
             runCatching { api.updateReadReceiptSettings(visibility) }
                 .onSuccess { saved ->
-                    _uiState.value = _uiState.value.copy(receiptSaving = false, receipt = saved)
-                }
-                .onFailure {
                     _uiState.value = _uiState.value.copy(
                         receiptSaving = false,
-                        receipt = current.receipt,
-                        message = getString(R.string.privacy_save_failed, it.message.orEmpty()),
+                        receipt = saved,
+                        receiptApplied = saved,
+                        receiptRequested = saved.visibility,
+                    )
+                    // 可见性变化会让已缓存的 DM 已读游标失效：清空后进会话重新拉取。
+                    AppGraph.store.invalidateReadReceipts()
+                }
+                .onFailure {
+                    val latest = _uiState.value
+                    _uiState.value = latest.copy(
+                        receiptSaving = false,
+                        receipt = latest.receiptApplied,
+                        receiptSaveFailed = true,
                     )
                 }
         }
+    }
+
+    /** 保存失败后重新提交上次请求的可见性。 */
+    fun retryReceiptSave() {
+        val requested = _uiState.value.receiptRequested ?: return
+        setReceiptVisibility(requested)
     }
 
     // ---- 隐私例外 ----

@@ -479,6 +479,16 @@ class ChatStore {
     }
 
     /**
+     * 已读回执可见性变化后丢弃所有缓存游标。
+     *
+     * 与 PWA 的 `ChatStore.invalidateReadReceiptPrivacy()` 一致：进会话时会重新拉取，
+     * 避免仍按旧可见性显示对方的已读位置。
+     */
+    fun invalidateReadReceipts() {
+        if (_readReceipts.value.isNotEmpty()) _readReceipts.value = emptyMap()
+    }
+
+    /**
      * 应用一次 `presenceSnapshot`（绝对快照，按 [watchedUserIds] / [watchedChatIds] 过滤）。
      *
      * 快照只覆盖当前 watch 范围：范围外的旧条目会被丢弃，范围内的条目整体替换，

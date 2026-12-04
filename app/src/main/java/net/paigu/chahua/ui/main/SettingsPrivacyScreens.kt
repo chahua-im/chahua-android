@@ -40,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -535,7 +536,12 @@ private fun PrivacySaveStatus(
     }
 }
 
-/** 已读回执可见性设置 + 例外。 */
+/**
+ * 已读回执设置 + 例外。
+ *
+ * 与 PWA 的 read-receipt-settings 页一致：用单个开关表达「私聊可见」
+ * （开启 = friends，关闭 = nobody），保存失败保留状态行重试。
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ReadReceiptSettingsScreen(
@@ -560,94 +566,76 @@ internal fun ReadReceiptSettingsScreen(
             )
         },
     ) { padding ->
-        PrivacySettingsBody(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            loading = state.receiptLoading && state.receipt == null,
-            failed = state.receiptFailed,
-            retry = { viewModel.loadReceipt() },
-            options = listOf(
-                "friends" to stringResource(R.string.privacy_receipts_on),
-                "nobody" to stringResource(R.string.privacy_receipts_off),
-            ),
-            selected = state.receipt?.visibility ?: "friends",
-            saving = state.receiptSaving,
-            note = stringResource(R.string.privacy_receipts_note),
-            onSelect = viewModel::setReceiptVisibility,
-        ) {
-            PrivacyExceptionsSection(
-                kind = PrivacyExceptionKind.READ_RECEIPTS,
-                state = state,
-                viewModel = viewModel,
-            )
-        }
-    }
-}
-
-@Composable
-private fun PrivacySettingsBody(
-    modifier: Modifier,
-    loading: Boolean,
-    failed: Boolean,
-    retry: () -> Unit,
-    options: List<Pair<String, String>>,
-    selected: String,
-    saving: Boolean,
-    note: String,
-    onSelect: (String) -> Unit,
-    exceptions: @Composable () -> Unit,
-) {
-    if (loading) {
-        Box(modifier = modifier, contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
-        return
-    }
-    if (failed) {
-        Column(
-            modifier = modifier.padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Text(
-                text = stringResource(R.string.privacy_load_failed),
-                color = MaterialTheme.colorScheme.error,
-            )
-            TextButton(onClick = retry) { Text(stringResource(R.string.retry)) }
-        }
-        return
-    }
-
-    Column(modifier = modifier.verticalScroll(rememberScrollState())) {
-        Card(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-            options.forEach { (value, label) ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = !saving) { onSelect(value) }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+        when {
+            state.receiptLoading && state.receipt == null -> {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    RadioButton(
-                        selected = value == selected,
-                        onClick = { onSelect(value) },
-                        enabled = !saving,
+                    CircularProgressIndicator()
+                }
+            }
+            state.receiptFailed -> {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.privacy_load_failed),
+                        color = MaterialTheme.colorScheme.error,
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(label, style = MaterialTheme.typography.bodyLarge)
-                    Spacer(modifier = Modifier.weight(1f))
-                    if (saving && value == selected) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    TextButton(onClick = { viewModel.loadReceipt() }) {
+                        Text(stringResource(R.string.retry))
                     }
                 }
             }
-            Text(
-                text = note,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            )
+            else -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Card(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.privacy_receipts_title),
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Switch(
+                                checked = state.receipt?.visibility == "friends",
+                                onCheckedChange = viewModel::setReceiptEnabled,
+                                enabled = !state.receiptSaving,
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.privacy_receipts_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                        PrivacySaveStatus(
+                            saving = state.receiptSaving,
+                            failed = state.receiptSaveFailed,
+                            saved = false,
+                            onRetry = viewModel::retryReceiptSave,
+                        )
+                    }
+                    PrivacyExceptionsSection(
+                        kind = PrivacyExceptionKind.READ_RECEIPTS,
+                        state = state,
+                        viewModel = viewModel,
+                    )
+                }
+            }
         }
-        exceptions()
     }
 }
 
