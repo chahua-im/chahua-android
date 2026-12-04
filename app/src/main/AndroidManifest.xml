@@ -61,6 +61,10 @@
                 <data
                     android:scheme="https"
                     android:host="chahua.app"
+                    android:pathPrefix="/chats/saved" />
+                <data
+                    android:scheme="https"
+                    android:host="chahua.app"
                     android:pathPrefix="/landing" />
             </intent-filter>
             <!-- 登录链接的兜底 scheme：App Links 未验证（或链接是从别的 App、
