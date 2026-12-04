@@ -5,14 +5,17 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,6 +23,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -29,16 +34,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.paigu.chahua.R
@@ -49,14 +60,18 @@ import net.paigu.chahua.ui.common.markdown.ChatMarkdownText
 import net.paigu.chahua.ui.common.markdown.rememberChatMarkdownText
 
 /**
- * 消息正文渲染：Markdown + 剧透 + 代码块卡片。
+ * 消息正文渲染：Markdown + 剧透 + 代码块卡片 + 长消息折叠。
  *
  * 与 Web 端一致的可见行为：
  * - `||文字||` 默认被遮住，点一下揭示 / 再点一下重新遮住；
  * - 围栏代码块有独立卡片：顶部左侧语言标签、右侧复制按钮（只复制块内代码）。
  *
- * 正文被代码块切成若干段文本，每段单独布局；链接点击与剧透点击都在本组件里命中，
- * 长按仍然交给外层消息气泡的菜单（本组件只消费「短按且命中链接/剧透」的手势）。
+ * 折叠（chahua-android#99）：正文按当前宽度实测渲染行数，超过 [MessageFold.ROWS] 行就只画
+ * 前 N 行，并在气泡底部给一个「展开 / 收起」控件。折叠只影响绘制，[MessageDto.message]
+ * 始终是全文，复制、转发、编辑等操作都用全文。
+ *
+ * 展开状态不放在这里：它按消息 id 存在会话层（[MessageBubble] 的 `textExpanded`），
+ * 否则 LazyColumn 复用行时会互相串状态。
  */
 @Composable
 internal fun MessageBody(
@@ -64,6 +79,10 @@ internal fun MessageBody(
     baseStyle: TextStyle,
     mine: Boolean,
     modifier: Modifier = Modifier,
+    /** 这条消息当前是否已展开（状态由会话层按 message id 维护）。 */
+    expanded: Boolean = false,
+    /** 点「展开 / 收起」的回调；为 null 时不做折叠（例如只在预览里渲染正文）。 */
+    onToggleExpanded: (() -> Unit)? = null,
 ) {
     var revealed by remember(message.id) { mutableStateOf(emptySet<Int>()) }
     val body = rememberChatMarkdownText(
@@ -92,37 +111,105 @@ internal fun MessageBody(
             }
         }
     }
+    val parts = remember(body) { bodyParts(body) }
+    val measurer = rememberTextMeasurer()
+    val codeFontSizeSp = if (baseStyle.fontSize.isSp) baseStyle.fontSize.value else 14f
 
-    Column(modifier = modifier) {
-        var cursor = 0
-        body.codeBlocks.forEach { block ->
-            if (block.start > cursor) {
-                BodyTextSegment(
+    BoxWithConstraints(modifier = modifier) {
+        // 宽度无界（例如放在可横向滚动的容器里）时无法实测行数，就不折叠。
+        val widthPx = constraints.maxWidth
+        val measurable = constraints.hasBoundedWidth && widthPx > 0
+        // 每个渲染段的实测行数；字符数都不够一行一段时不可能超阈值，直接跳过测量。
+        val rows: List<Int>? = if (!measurable || body.text.length < MessageFold.ROWS) {
+            null
+        } else {
+            remember(parts, body.text, widthPx, baseStyle, codeFontSizeSp) {
+                measureBodyRows(
+                    measurer = measurer,
                     body = body,
-                    start = cursor,
-                    end = block.start,
-                    style = baseStyle,
-                    color = textColor,
-                    onTapOffset = onTapOffset,
+                    parts = parts,
+                    baseStyle = baseStyle,
+                    widthPx = widthPx,
                 )
             }
-            CodeBlockCard(
-                block = block,
-                baseFontSizeSp = if (baseStyle.fontSize.isSp) baseStyle.fontSize.value else 14f,
-                mine = mine,
-            )
-            cursor = block.end
         }
-        if (cursor < body.text.length) {
-            BodyTextSegment(
-                body = body,
-                start = cursor,
-                end = body.text.length,
-                style = baseStyle,
-                color = textColor,
-                onTapOffset = onTapOffset,
-            )
+        val budget = remember(rows) { rows?.let { foldBudget(it) } }
+        val foldable = budget?.folded == true && onToggleExpanded != null
+        Column {
+            parts.forEachIndexed { index, part ->
+                val allRows = rows?.getOrNull(index) ?: 0
+                val visibleRows = when {
+                    !foldable || expanded -> allRows
+                    else -> budget?.visibleRows?.getOrNull(index) ?: 0
+                }
+                if (foldable && !expanded && visibleRows <= 0) return@forEachIndexed
+                when (part) {
+                    is BodyPart.Prose -> BodyTextSegment(
+                        body = body,
+                        start = part.start,
+                        end = part.end,
+                        style = baseStyle,
+                        color = textColor,
+                        // 折叠时这一行可能是最后可见的一行：按行数截断，不画省略号。
+                        maxLines = if (foldable && !expanded && visibleRows < allRows) {
+                            visibleRows
+                        } else {
+                            Int.MAX_VALUE
+                        },
+                        onTapOffset = onTapOffset,
+                    )
+
+                    is BodyPart.Code -> {
+                        val codeLines = if (foldable && !expanded && visibleRows < allRows) {
+                            visibleRows - MessageFold.CODE_CHROME_ROWS
+                        } else {
+                            Int.MAX_VALUE
+                        }
+                        // 只剩标题栏露不出来时，整块隐藏，避免画出半截空卡片。
+                        if (codeLines > 0) {
+                            CodeBlockCard(
+                                block = part.block,
+                                baseFontSizeSp = codeFontSizeSp,
+                                mine = mine,
+                                maxLines = codeLines,
+                            )
+                        }
+                    }
+                }
+            }
+            if (foldable) {
+                FoldToggle(
+                    expanded = expanded,
+                    mine = mine,
+                    onClick = { onToggleExpanded?.invoke() },
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
         }
+    }
+}
+
+/**
+ * 用 [TextMeasurer] 预先把每段正文的行数算出来（与 `Text` 内部测量同一套参数）。
+ *
+ * 测量宽度取气泡内容的可用宽度；代码块内部是横向滚动、不换行，行数按换行符算（见
+ * [codeBlockRows]）。结果按 `remember` 缓存，正文 / 宽度 / 字号不变时不会重复测量。
+ */
+private fun measureBodyRows(
+    measurer: TextMeasurer,
+    body: ChatMarkdownText,
+    parts: List<BodyPart>,
+    baseStyle: TextStyle,
+    widthPx: Int,
+): List<Int> = parts.map { part ->
+    when (part) {
+        is BodyPart.Prose -> measurer.measure(
+            text = body.text.subSequence(part.start, part.end),
+            style = baseStyle,
+            constraints = Constraints(maxWidth = widthPx),
+        ).lineCount
+
+        is BodyPart.Code -> codeBlockRows(part.block)
     }
 }
 
@@ -135,6 +222,7 @@ private fun BodyTextSegment(
     style: TextStyle,
     color: Color,
     onTapOffset: (Int) -> Unit,
+    maxLines: Int = Int.MAX_VALUE,
 ) {
     if (end <= start) return
     val segment = remember(body.text, start, end) { body.text.subSequence(start, end) }
@@ -143,8 +231,10 @@ private fun BodyTextSegment(
         text = segment,
         style = style,
         color = color,
+        maxLines = maxLines,
+        overflow = TextOverflow.Clip,
         onTextLayout = { layout = it },
-        modifier = Modifier.pointerInput(segment) {
+        modifier = Modifier.pointerInput(segment, maxLines) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val up = waitForUpOrCancellation() ?: return@awaitEachGesture
@@ -164,12 +254,58 @@ private fun BodyTextSegment(
     )
 }
 
+/**
+ * 气泡底部「展开 / 收起」控件。
+ *
+ * 它是气泡 chrome，不是正文的最后一行：独立可点区域，不参与正文的链接 / 剧透命中，
+ * 点击也不会冒泡到气泡的 `combinedClickable`（长按菜单 / 多选）。
+ */
+@Composable
+private fun FoldToggle(
+    expanded: Boolean,
+    mine: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val color = if (mine) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    Row(
+        modifier = modifier
+            .heightIn(min = 32.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(
+                if (expanded) R.string.chat_message_fold_less else R.string.chat_message_fold_more,
+            ),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = color,
+        )
+        Icon(
+            imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+            contentDescription = null,
+            tint = color,
+            modifier = Modifier
+                .padding(start = 2.dp)
+                .size(16.dp),
+        )
+    }
+}
+
 /** 围栏代码块卡片：语言标签 + 复制按钮 + 可横向滚动的等宽正文。 */
 @Composable
 private fun CodeBlockCard(
     block: ChatMarkdownCodeBlock,
     baseFontSizeSp: Float,
     mine: Boolean,
+    maxLines: Int = Int.MAX_VALUE,
 ) {
     val context = LocalContext.current
     val containerColor = if (mine) {
@@ -231,6 +367,8 @@ private fun CodeBlockCard(
             } else {
                 MaterialTheme.colorScheme.onSurface
             },
+            maxLines = maxLines,
+            overflow = TextOverflow.Clip,
             modifier = Modifier
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 8.dp, vertical = 6.dp),

@@ -165,6 +165,14 @@ internal fun MessageBubble(
     /** 深链 / 跳转定位到的消息：短暂高亮一下，帮助用户找到位置。 */
     highlighted: Boolean = false,
     /**
+     * 长消息折叠：这条消息的正文当前是否已展开。
+     *
+     * 状态不放在气泡里：`LazyColumn` 复用行，按行记会串到别的消息上（见 chahua-android#99）。
+     */
+    textExpanded: Boolean = false,
+    /** 点正文底部「展开 / 收起」的回调；为 null 时正文不折叠。 */
+    onToggleTextExpanded: (() -> Unit)? = null,
+    /**
      * 「分享到其它应用」入口（**预留钩子，默认不传即可**）。
      *
      * 本轮只提供工具函数（[net.paigu.chahua.ui.share.ShareIntents.shareMessage]）与这个回调位，
@@ -370,6 +378,8 @@ internal fun MessageBubble(
                             message = message,
                             baseStyle = messageStyle,
                             mine = mine,
+                            expanded = textExpanded,
+                            onToggleExpanded = onToggleTextExpanded,
                         )
                     }
                     // 链接预览：邀请 / 聊天记录 / 占位消息不展示。

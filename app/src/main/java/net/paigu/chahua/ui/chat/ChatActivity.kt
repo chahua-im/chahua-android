@@ -529,6 +529,18 @@ internal fun ChatScreen(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
+    // 长消息折叠：只记「已展开」的消息 id。key 带话题开关，离开会话 / 切话题时组合销毁，状态自然清空。
+    var expandedTextIds by remember(uiState.threadMode) { mutableStateOf(emptySet<String>()) }
+
+    /** 切换某条消息正文的展开态（折叠状态按 message id，避免 LazyColumn 复用行串状态）。 */
+    fun toggleTextExpanded(messageId: String) {
+        expandedTextIds = if (messageId in expandedTextIds) {
+            expandedTextIds - messageId
+        } else {
+            expandedTextIds + messageId
+        }
+    }
+
     /** 滚动到指定消息（按当前时间线换算 LazyColumn 的反向下标）。 */
     fun scrollToMessage(messageId: String) {
         val index = messages.indexOfFirst { it is ChatItem.Server && it.message.id == messageId }
@@ -1521,6 +1533,8 @@ internal fun ChatScreen(
                                 selectionMode = uiState.selectionMode,
                                 selected = item.message.id in uiState.selectedIds,
                                 highlighted = uiState.highlightMessageId == item.message.id,
+                                textExpanded = item.message.id in expandedTextIds,
+                                onToggleTextExpanded = { toggleTextExpanded(item.message.id) },
                                 onToggleSelect = { viewModel.toggleSelection(item.message.id) },
                                 onExtendSelection = { viewModel.extendSelectionTo(item.message.id) },
                                 onEnterSelection = { viewModel.enterSelection(item.message.id) },

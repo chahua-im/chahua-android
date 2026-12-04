@@ -570,6 +570,10 @@
     <string name="chat_code_copy">複製程式碼</string>
     <string name="chat_code_copied">程式碼已複製</string>
 
+    <!-- 長訊息折疊（chahua-android#99）：正文超過渲染行數上限時的氣泡 chrome -->
+    <string name="chat_message_fold_more">展開</string>
+    <string name="chat_message_fold_less">收起</string>
+
     <string name="chat_forward">轉發</string>
     <string name="chat_select">多選</string>
     <string name="chat_forward_unknown_user">未知使用者</string>
