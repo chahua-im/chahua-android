@@ -21,13 +21,61 @@ object PrivacyExceptionKind {
     const val READ_RECEIPTS = "readReceipts"
 }
 
+/** 好友验证模式（服务端 `FriendAddVerificationMode` 的序列化值）。 */
+object FriendVerificationMode {
+    const val DIRECT = "direct"
+    const val NEED_MESSAGE = "need_message"
+    const val QUESTION = "question"
+    const val FORBID = "forbid"
+
+    /** 与 PWA 的 `maxLength(100)` 一致。 */
+    const val QUESTION_MAX_LENGTH = 100
+
+    val ALL = listOf(DIRECT, NEED_MESSAGE, QUESTION, FORBID)
+}
+
+/** 好友验证设置快照（模式 + 问题）。 */
+data class FriendVerificationSettings(
+    val mode: String = FriendVerificationMode.DIRECT,
+    val question: String = "",
+)
+
+/**
+ * 好友验证页状态：`applied` 是服务端已确认的值，`draft` 是界面上的草稿。
+ *
+ * 语义与 PWA 的 friend-verification 页一致：
+ * - 非「回答问题」模式选中即保存；
+ * - 「回答问题」模式由顶栏「保存」提交，保存成功后离开本页；
+ * - 保存失败时草稿回滚到 `applied`，只保留「保存失败，请重试」提示。
+ */
+data class FriendVerificationUiState(
+    val loading: Boolean = false,
+    val loaded: Boolean = false,
+    val failed: Boolean = false,
+    val saving: Boolean = false,
+    val saved: Boolean = false,
+    val saveFailed: Boolean = false,
+    val applied: FriendVerificationSettings = FriendVerificationSettings(),
+    val draft: FriendVerificationSettings = FriendVerificationSettings(),
+) {
+    /** 脏检查：模式变化，或问题模式下问题文本与已保存值不同。 */
+    val dirty: Boolean
+        get() = draft.mode != applied.mode ||
+            (draft.mode == FriendVerificationMode.QUESTION && draft.question.trim() != applied.question)
+
+    /** 问题模式下必填且不超过 100 字。 */
+    val questionValid: Boolean
+        get() = draft.question.trim().isNotEmpty() &&
+            draft.question.length <= FriendVerificationMode.QUESTION_MAX_LENGTH
+}
+
 data class PrivacyUiState(
     val loadingHome: Boolean = false,
     val blocksLoading: Boolean = false,
     val blocks: List<BlockEntry> = emptyList(),
     val blocksFailed: Boolean = false,
-    /** 好友验证模式（隐私首页摘要用）：direct | need_message | question | forbid。 */
-    val friendMode: String? = null,
+    /** 好友验证模式与问题：隐私首页摘要读 [FriendVerificationUiState.applied]。 */
+    val friend: FriendVerificationUiState = FriendVerificationUiState(),
     val presence: PresenceSettingsResponse? = null,
     val presenceLoading: Boolean = false,
     val presenceFailed: Boolean = false,
@@ -57,7 +105,7 @@ class PrivacyViewModel(application: Application) : AndroidViewModel(application)
     /** 首页四行摘要各自独立加载，任一失败不影响其它行。 */
     fun loadHome() {
         loadBlocks()
-        loadFriendMode()
+        loadFriendSettings()
         loadPresence()
         loadReceipt()
     }
@@ -107,11 +155,124 @@ class PrivacyViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun loadFriendMode() {
+    // ---- 好友验证 ----
+
+    /** 拉取好友验证设置；成功时 `applied` 与 `draft` 一起重置为该值。 */
+    fun loadFriendSettings() {
+        val friend = _uiState.value.friend
+        if (friend.loading) return
         viewModelScope.launch {
-            runCatching { api.friendSettings().mode }
-                .onSuccess { mode -> _uiState.value = _uiState.value.copy(friendMode = mode) }
+            _uiState.value = _uiState.value.copy(
+                friend = friend.copy(loading = true, failed = false),
+            )
+            runCatching { api.friendSettings() }
+                .onSuccess { settings ->
+                    val applied = FriendVerificationSettings(
+                        mode = settings.mode,
+                        question = settings.question.orEmpty(),
+                    )
+                    _uiState.value = _uiState.value.copy(
+                        friend = _uiState.value.friend.copy(
+                            loading = false,
+                            loaded = true,
+                            failed = false,
+                            saving = false,
+                            saved = false,
+                            saveFailed = false,
+                            applied = applied,
+                            draft = applied,
+                        ),
+                    )
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(
+                        friend = _uiState.value.friend.copy(loading = false, failed = true),
+                    )
+                }
         }
+    }
+
+    /** 选择验证模式：非「回答问题」模式选中即保存，与 PWA 一致。 */
+    fun chooseFriendMode(mode: String) {
+        val friend = _uiState.value.friend
+        if (friend.loading || friend.saving || friend.failed) return
+        if (mode == friend.draft.mode) return
+        _uiState.value = _uiState.value.copy(
+            friend = friend.copy(
+                draft = friend.draft.copy(mode = mode),
+                saved = false,
+                saveFailed = false,
+            ),
+        )
+        if (mode != FriendVerificationMode.QUESTION) saveFriendSettings()
+    }
+
+    /** 「回答问题」模式的问题草稿；输入上限与 PWA 的 `maxlength=100` 一致。 */
+    fun editFriendQuestion(text: String) {
+        val friend = _uiState.value.friend
+        if (friend.loading || friend.saving || friend.failed) return
+        _uiState.value = _uiState.value.copy(
+            friend = friend.copy(
+                draft = friend.draft.copy(
+                    question = text.take(FriendVerificationMode.QUESTION_MAX_LENGTH),
+                ),
+                saved = false,
+                saveFailed = false,
+            ),
+        )
+    }
+
+    /** 提交草稿；问题模式下由顶栏「保存」触发，非问题模式由 [chooseFriendMode] 触发。 */
+    fun saveFriendSettings() {
+        val friend = _uiState.value.friend
+        if (friend.loading || friend.saving || friend.failed) return
+        if (friend.draft.mode == FriendVerificationMode.QUESTION && !friend.questionValid) return
+        val draft = friend.draft
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                friend = friend.copy(saving = true, saved = false, saveFailed = false),
+            )
+            runCatching {
+                api.updateFriendSettings(
+                    mode = draft.mode,
+                    question = if (draft.mode == FriendVerificationMode.QUESTION) draft.question.trim() else null,
+                )
+            }
+                .onSuccess { settings ->
+                    val applied = FriendVerificationSettings(
+                        mode = settings.mode,
+                        question = settings.question.orEmpty(),
+                    )
+                    _uiState.value = _uiState.value.copy(
+                        friend = _uiState.value.friend.copy(
+                            saving = false,
+                            saved = true,
+                            saveFailed = false,
+                            applied = applied,
+                            draft = applied,
+                        ),
+                    )
+                }
+                .onFailure {
+                    // 失败回滚草稿：界面继续显示服务端已确认的模式，只留「保存失败」提示。
+                    val current = _uiState.value.friend
+                    _uiState.value = _uiState.value.copy(
+                        friend = current.copy(
+                            saving = false,
+                            saveFailed = true,
+                            draft = current.applied,
+                        ),
+                    )
+                }
+        }
+    }
+
+    /** 放弃未保存的修改（离开页面时二次确认后调用）。 */
+    fun discardFriendDraft() {
+        val friend = _uiState.value.friend
+        _uiState.value = _uiState.value.copy(
+            friend = friend.copy(draft = friend.applied, saved = false, saveFailed = false),
+        )
     }
 
     // ---- 在线状态 / 已读回执 ----

@@ -11,7 +11,6 @@ import android.os.Bundle
 import android.provider.Settings as AndroidSettings
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -59,7 +58,6 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -74,8 +72,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -438,160 +434,5 @@ private fun NotificationCategorySummaryRow(
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-    }
-}
-
-/** 好友验证设置：参照 wetty-chat-mobile 的 friend-verification 页。 */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun FriendVerificationScreen(
-    viewModel: SettingsViewModel,
-    onBack: () -> Unit,
-) {
-    val state by viewModel.friendVerificationState.collectAsState()
-    val context = LocalContext.current
-    var mode by rememberSaveable { mutableStateOf("direct") }
-    var question by rememberSaveable { mutableStateOf("") }
-    var loaded by rememberSaveable { mutableStateOf(false) }
-    var loadStarted by rememberSaveable { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        loadStarted = true
-        viewModel.loadFriendVerification()
-    }
-    LaunchedEffect(state.loading, loadStarted) {
-        if (loadStarted && !state.loading && !loaded) {
-            mode = state.mode
-            question = state.question
-            loaded = true
-        }
-    }
-    LaunchedEffect(state.message) {
-        state.message?.let {
-            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
-            viewModel.dismissFriendVerificationMessage()
-        }
-    }
-
-    val modes = listOf("direct", "need_message", "question", "forbid")
-    val questionInvalid = mode == "question" && question.trim().isEmpty()
-    val canSave = !state.loading && !state.saving && !questionInvalid
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.settings_friend_verification)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.settings_back),
-                        )
-                    }
-                },
-                actions = {
-                    TextButton(
-                        onClick = { viewModel.saveFriendVerification(mode, question) },
-                        enabled = canSave,
-                    ) {
-                        if (state.saving) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                            )
-                        } else {
-                            Text(stringResource(R.string.friend_verification_save))
-                        }
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-        ) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                modes.forEachIndexed { index, option ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = !state.loading && !state.saving) {
-                                mode = option
-                            }
-                            .padding(horizontal = 8.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = mode == option,
-                            onClick = {
-                                mode = option
-                            },
-                            enabled = !state.loading && !state.saving,
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(
-                                when (option) {
-                                    "direct" -> R.string.friend_verification_mode_direct
-                                    "need_message" -> R.string.friend_verification_mode_need_message
-                                    "question" -> R.string.friend_verification_mode_question
-                                    else -> R.string.friend_verification_mode_forbid
-                                },
-                            ),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                    }
-                    if (index < modes.lastIndex) {
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = stringResource(
-                    when (mode) {
-                        "direct" -> R.string.friend_verification_desc_direct
-                        "need_message" -> R.string.friend_verification_desc_need_message
-                        "question" -> R.string.friend_verification_desc_question
-                        else -> R.string.friend_verification_desc_forbid
-                    },
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            if (mode == "question") {
-                Spacer(modifier = Modifier.height(20.dp))
-                Text(
-                    text = stringResource(R.string.friend_verification_question_label),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = question,
-                    onValueChange = { question = it.take(100) },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = {
-                        Text(stringResource(R.string.friend_verification_question_hint))
-                    },
-                    enabled = !state.loading && !state.saving,
-                    supportingText = {
-                        if (questionInvalid) {
-                            Text(
-                                text = stringResource(R.string.friend_verification_question_required),
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    },
-                    minLines = 2,
-                )
-            }
-        }
     }
 }

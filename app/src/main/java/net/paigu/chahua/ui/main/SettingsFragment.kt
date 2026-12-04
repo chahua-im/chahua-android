@@ -311,11 +311,11 @@ private fun SettingsScreen(
             SettingsPage.SAVED_MESSAGES,
             SettingsPage.STICKERS,
             SettingsPage.NOTIFICATIONS,
-            SettingsPage.FRIEND_VERIFICATION,
             SettingsPage.PRIVACY,
             SettingsPage.ADVANCED,
             SettingsPage.DEVELOPER -> navigate(SettingsPage.HOME)
             SettingsPage.NOTIFICATION_CATEGORY -> navigate(SettingsPage.NOTIFICATIONS)
+            SettingsPage.FRIEND_VERIFICATION,
             SettingsPage.BLOCKED_USERS,
             SettingsPage.PRESENCE,
             SettingsPage.READ_RECEIPTS -> navigate(SettingsPage.PRIVACY)
@@ -533,8 +533,8 @@ private fun SettingsScreen(
             onBack = { navigate(SettingsPage.NOTIFICATIONS) },
         )
         SettingsPage.FRIEND_VERIFICATION -> FriendVerificationScreen(
-            viewModel = viewModel,
-            onBack = { navigate(SettingsPage.HOME) },
+            viewModel = privacyViewModel,
+            onBack = { navigate(SettingsPage.PRIVACY) },
         )
         SettingsPage.ADVANCED -> AdvancedSettingsScreen(
             viewModel = viewModel,

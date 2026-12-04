@@ -16,11 +16,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Visibility
@@ -33,6 +36,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -48,6 +52,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -117,7 +122,7 @@ internal fun PrivacyScreen(
                 SettingsEntryRow(
                     icon = Icons.Filled.PersonAdd,
                     title = stringResource(R.string.settings_friend_verification),
-                    subtitle = friendModeSummary(state.friendMode),
+                    subtitle = friendModeSummary(state.friend),
                     onClick = onOpenFriendVerification,
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
@@ -140,14 +145,21 @@ internal fun PrivacyScreen(
 }
 
 @Composable
-private fun friendModeSummary(mode: String?): String = when (mode) {
-    null -> stringResource(R.string.settings_loading)
-    "direct" -> stringResource(R.string.friend_verification_mode_direct)
-    "need_message" -> stringResource(R.string.friend_verification_mode_need_message)
-    "question" -> stringResource(R.string.friend_verification_mode_question)
-    "forbid" -> stringResource(R.string.friend_verification_mode_forbid)
-    else -> stringResource(R.string.settings_loading)
+private fun friendModeSummary(friend: FriendVerificationUiState): String = when {
+    friend.failed -> stringResource(R.string.privacy_load_failed)
+    !friend.loaded -> stringResource(R.string.settings_loading)
+    else -> friendModeLabel(friend.applied.mode)
 }
+
+@Composable
+private fun friendModeLabel(mode: String): String = stringResource(
+    when (mode) {
+        FriendVerificationMode.NEED_MESSAGE -> R.string.friend_verification_mode_need_message
+        FriendVerificationMode.QUESTION -> R.string.friend_verification_mode_question
+        FriendVerificationMode.FORBID -> R.string.friend_verification_mode_forbid
+        else -> R.string.friend_verification_mode_direct
+    },
+)
 
 @Composable
 private fun presenceSummary(state: PrivacyUiState): String {
@@ -801,4 +813,256 @@ private fun FriendPickerDialog(
             }
         },
     )
+}
+
+/**
+ * 好友验证设置：与 PWA 的 friend-verification 页一致。
+ *
+ * - 非「回答问题」模式选中即保存；
+ * - 问题模式由顶栏「保存」提交，保存成功后回到上一页；
+ * - 保存失败只留「保存失败，请重试」，离开前对未保存修改二次确认。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun FriendVerificationScreen(
+    viewModel: PrivacyViewModel,
+    onBack: () -> Unit,
+) {
+    val state by viewModel.uiState.collectAsState()
+    val friend = state.friend
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) { viewModel.loadFriendSettings() }
+
+    // 问题模式保存成功后离开本页：与 PWA 保存后 `panels.back()` 一致。
+    LaunchedEffect(friend.saved, friend.draft.mode) {
+        if (friend.saved && friend.draft.mode == FriendVerificationMode.QUESTION) onBack()
+    }
+
+    val requestLeave: () -> Unit = {
+        when {
+            friend.saving -> Unit
+            friend.dirty -> confirmDiscard = true
+            else -> onBack()
+        }
+    }
+    BackHandler(onBack = requestLeave)
+
+    val questionMode = friend.draft.mode == FriendVerificationMode.QUESTION
+    val canSave = !friend.loading && !friend.failed && !friend.saving &&
+        friend.dirty && (!questionMode || friend.questionValid)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.settings_friend_verification)) },
+                navigationIcon = {
+                    IconButton(onClick = requestLeave) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.settings_back),
+                        )
+                    }
+                },
+                actions = {
+                    if (questionMode && !friend.loading && !friend.failed) {
+                        TextButton(onClick = viewModel::saveFriendSettings, enabled = canSave) {
+                            if (friend.saving) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text(stringResource(R.string.friend_verification_save))
+                            }
+                        }
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        when {
+            friend.loading -> {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+            friend.failed -> {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.friend_verification_load_failed),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    TextButton(onClick = viewModel::loadFriendSettings) {
+                        Text(stringResource(R.string.retry))
+                    }
+                }
+            }
+            else -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                ) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        FriendVerificationMode.ALL.forEachIndexed { index, option ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !friend.saving) {
+                                        viewModel.chooseFriendMode(option)
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = friendModeIcon(option),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                RadioButton(
+                                    selected = friend.draft.mode == option,
+                                    onClick = { viewModel.chooseFriendMode(option) },
+                                    enabled = !friend.saving,
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = friendModeLabel(option),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                            }
+                            if (index < FriendVerificationMode.ALL.lastIndex) {
+                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(friendModeDescription(friend.draft.mode)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    if (questionMode) {
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Text(
+                            text = stringResource(R.string.friend_verification_question_label),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = friend.draft.question,
+                            onValueChange = viewModel::editFriendQuestion,
+                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = {
+                                Text(stringResource(R.string.friend_verification_question_hint))
+                            },
+                            enabled = !friend.saving,
+                            supportingText = {
+                                if (!friend.questionValid) {
+                                    Text(
+                                        text = stringResource(R.string.friend_verification_question_required),
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            },
+                            minLines = 2,
+                        )
+                    }
+
+                    FriendVerificationStatus(
+                        friend = friend,
+                        questionMode = questionMode,
+                        onRetry = viewModel::saveFriendSettings,
+                    )
+                }
+            }
+        }
+    }
+
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text(stringResource(R.string.friend_verification_discard_title)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDiscard = false
+                        viewModel.discardFriendDraft()
+                        onBack()
+                    },
+                ) {
+                    Text(
+                        text = stringResource(R.string.friend_verification_discard),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscard = false }) {
+                    Text(stringResource(R.string.settings_cancel))
+                }
+            },
+        )
+    }
+}
+
+/** 保存状态条：保存中 / 保存失败（非问题模式可重试）/ 已保存。 */
+@Composable
+private fun FriendVerificationStatus(
+    friend: FriendVerificationUiState,
+    questionMode: Boolean,
+    onRetry: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when {
+            friend.saving -> {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            }
+            friend.saveFailed -> {
+                Text(
+                    text = stringResource(R.string.privacy_save_failed_retry),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!questionMode) {
+                    TextButton(onClick = onRetry) {
+                        Text(stringResource(R.string.retry))
+                    }
+                }
+            }
+            friend.saved -> {
+                Text(
+                    text = stringResource(R.string.privacy_saved),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+private fun friendModeIcon(mode: String): ImageVector = when (mode) {
+    FriendVerificationMode.NEED_MESSAGE -> Icons.Filled.Chat
+    FriendVerificationMode.QUESTION -> Icons.Filled.HelpOutline
+    FriendVerificationMode.FORBID -> Icons.Filled.Block
+    else -> Icons.Filled.PersonAdd
+}
+
+private fun friendModeDescription(mode: String): Int = when (mode) {
+    FriendVerificationMode.NEED_MESSAGE -> R.string.friend_verification_desc_need_message
+    FriendVerificationMode.QUESTION -> R.string.friend_verification_desc_question
+    FriendVerificationMode.FORBID -> R.string.friend_verification_desc_forbid
+    else -> R.string.friend_verification_desc_direct
 }
