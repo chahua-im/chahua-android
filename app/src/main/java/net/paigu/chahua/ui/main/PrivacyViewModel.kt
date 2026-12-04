@@ -179,7 +179,14 @@ class PrivacyViewModel(application: Application) : AndroidViewModel(application)
         if (friend.loading) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(
-                friend = friend.copy(loading = true, failed = false),
+                friend = friend.copy(
+                    loading = true,
+                    failed = false,
+                    // 重新进入页面时先清掉上一次的「已保存」：否则问题模式下加载失败
+                    // 会命中「保存成功就返回」的判断，把页面直接弹回去。
+                    saved = false,
+                    saveFailed = false,
+                ),
             )
             runCatching { api.friendSettings() }
                 .onSuccess { settings ->
