@@ -84,6 +84,13 @@ object ShareIntents {
                 }
             }
         }
+        // 还有少数发送方把文件 URI 放在 intent.data 上（既没有 EXTRA_STREAM 也没有 ClipData）。
+        // 只在这条 intent 明确不是纯文本时采纳，免得把文本分享里的链接当成附件。
+        if (uris.isEmpty() && intent.type?.startsWith("text/") != true) {
+            intent.data
+                ?.takeIf { it.scheme == "content" || it.scheme == "file" }
+                ?.let { uris.add(it) }
+        }
 
         return SharedPayload(
             text = text,
