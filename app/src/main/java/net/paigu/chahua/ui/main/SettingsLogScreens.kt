@@ -218,7 +218,7 @@ internal fun NetworkLogViewerScreen(
     val query by viewModel.query.collectAsState()
     val context = LocalContext.current
     var confirmClear by rememberSaveable { mutableStateOf(false) }
-    var expanded by rememberSaveable { mutableStateOf<Long?>(null) }
+    var expandedSeq by rememberSaveable { mutableStateOf<Long?>(null) }
 
     val filtered = remember(logs, query) {
         val needle = query.trim()
@@ -296,12 +296,12 @@ internal fun NetworkLogViewerScreen(
                 }
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(filtered.asReversed(), key = { it.timeMillis }) { entry ->
-                        val isExpanded = expanded == entry.timeMillis
+                    items(filtered.asReversed(), key = { it.seq }) { entry ->
+                        val isExpanded = expandedSeq == entry.seq
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { expanded = if (isExpanded) null else entry.timeMillis }
+                                .clickable { expandedSeq = if (isExpanded) null else entry.seq }
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                         ) {
                             Text(
