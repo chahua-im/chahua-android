@@ -889,10 +889,25 @@ class ChatApi(
         client.noContent("DELETE", "saved-messages/by-id/$savedMessageId")
     }
 
+    /** 收藏消息展开后的转发记录（来源不是会话，走 `/saved-messages/...`）。 */
+    suspend fun savedForwardedMessages(savedMessageId: String): ForwardedMessagesResponseDto =
+        client.get("saved-messages/$savedMessageId/forwarded-messages")
+
+    /** 收藏消息里某个转发合并包的全部原始消息。 */
+    suspend fun savedForwardedBundleMessages(
+        savedMessageId: String,
+        bundleId: String,
+    ): ForwardedMessagesResponseDto =
+        client.get("saved-messages/$savedMessageId/forwarded-bundles/$bundleId/messages")
+
     // ---- 娑堟伅缃《 ----
 
     suspend fun pins(chatId: String): ListPinsResponse =
         client.get("chats/$chatId/pins")
+
+    /** 话题内的置顶消息（`/chats/{id}/threads/{root}/pins`）。 */
+    suspend fun threadPins(chatId: String, threadRootId: String): ListPinsResponse =
+        client.get("chats/$chatId/threads/$threadRootId/pins")
 
     suspend fun createPin(chatId: String, messageId: String): PinDto =
         client.post("chats/$chatId/pins", body = CreatePinBody(messageId = messageId))

@@ -392,8 +392,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** 重新拉取置顶消息列表。 */
     fun refreshPins(chatId: String? = null) {
         val target = chatId ?: _chatId.value ?: return
+        val threadRootId = _threadId.value
         viewModelScope.launch {
-            runCatching { api.pins(target) }
+            runCatching {
+                if (threadRootId.isNullOrBlank()) {
+                    api.pins(target)
+                } else {
+                    api.threadPins(target, threadRootId)
+                }
+            }
                 .onSuccess { resp ->
                     _uiState.value = _uiState.value.copy(pins = resp.pins)
                 }
