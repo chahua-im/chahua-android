@@ -20,14 +20,28 @@
 
 实现：`ui/main/PrivacyViewModel.kt`、`ui/main/SettingsPrivacyScreens.kt`、`ui/main/ChatMuteDialog.kt`。
 
+隐私子页与 PWA 的隐私子页（`pwa/src/app/settings` 下的 `privacy-settings` /
+`blocked-users` / `friend-verification-settings` / `presence-settings` /
+`read-receipt-settings` / `privacy-exceptions`）保持行为一致：
+
 - **隐私首页**四行摘要全部消费服务端绝对设置：拉黑人数、好友验证模式、
-  在线状态可见性 + 例外数、已读回执可见性 + 例外数；任一接口失败只影响本行。
-- **拉黑列表**：解除拉黑后就地移除；点击行/头像打开与聊天内一致的资料弹窗。
-- **在线状态 / 已读回执**：单选全局策略，写入后立刻刷新在线快照
-  （`PresenceManager.refresh()` 换新 `requestId` 重新发布，范围不变也会重算）。
-- **隐私例外**：按好友覆盖（分享/隐藏/恢复继承），好友选择器按昵称+UID 过滤；
+  在线状态可见性 + 例外数、已读回执开关 + 例外数。每行独立加载：加载中显示
+  spinner，失败显示「加载失败，点击重试」，点击只重试这一行、不跳转。
+- **拉黑列表**：解除拉黑后就地移除并 Toast 结果；点击行/头像打开与聊天内一致的资料弹窗。
+- **好友验证**：非「回答问题」模式选中即保存，问题模式由顶栏「保存」提交并在成功后返回；
+  保存失败回滚草稿并提示「保存失败，请重试」；有未保存修改时返回先二次确认。
+- **在线状态 / 已读回执**：在线状态用三个带图标的单选（所有人 / 我的好友 / 不允许任何人），
+  已读回执用单个开关（开启 = 私聊可见）。两者都在卡片底部显示保存中 / 保存失败可重试 /
+  已保存；写入后立刻刷新在线快照（`PresenceManager.refresh()`），已读回执变化会清空
+  `ChatStore` 缓存的 DM 已读游标，进会话时重新拉取。
+- **隐私例外**：按好友覆盖（始终分享 / 始终隐藏 / 移除后回落到 `inherit`），
+  点行或从选择器挑好友后弹单选，未选不能保存；保存失败就地提示且选择器保持打开；
   清空例外前二次确认。在线状态例外变化会刷新 presence 快照，已读回执例外
   由服务端逐 DM 发 `readReceiptChanged` 失效。
+- 文案与 PWA 的 `zh-CN` / `zh-TW` / `en` 三套语言包对齐，改文案时两边一起改。
+
+测试：`ui/main/PrivacySettingsStateTest` 覆盖好友验证的脏检查（模式 / 问题文本）与
+1–100 字的问题长度规则。构建：`./gradlew :app:testDebugUnitTest`。
 
 ## 2. 通知分类与临时静音（17）
 
@@ -127,6 +141,7 @@
 - `data/NetworkLogTest`：URL 脱敏（大小写、无 `=` 的段）、日志与网络日志导出格式。
 - `data/local/MessageCacheStoreTest`：读写、账号隔离、损坏文件丢弃、空列表删文件、
   话题与主时间线分离。
+- `ui/main/PrivacySettingsStateTest`：好友验证的脏检查与问题长度规则。
 - 构建：`./gradlew :app:testDebugUnitTest`。
 
 ## 11. 已知限制
