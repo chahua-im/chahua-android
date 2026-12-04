@@ -71,6 +71,29 @@
   点击进入只读的转发记录页（`ForwardedRecordsActivity`），
   支持从消息束（`forwardedBundleId`）继续展开「转发里的转发」。
 
+### 2.6 长消息折叠（chahua-android#99）
+
+- 折叠判定按**渲染行数**，不按字符数：正文先经 Markdown（含提及、链接、剧透）渲染，
+  再用 `TextMeasurer` 按气泡当前可用宽度实测每段行数；代码块内部不换行（横向滚动），
+  行数按换行符算并加一行标题栏。超过 `MessageFold.ROWS = 30` 行才折叠。
+  于是「短文本 + 一堆换行」「大代码块」也会折叠，刚好排得下的长文本不会；
+  字号缩放（`FontSizeOption`）改变的是正文样式，实测行数自然跟着变。
+- 逻辑在 `ui/chat/components/MessageFold.kt`（分段 + 行预算，纯函数，有单测），
+  测量与绘制在 `MessageBody`。折叠时只画前 30 行，气泡底部给「展开 / 收起」
+  （`chat_message_fold_more` / `chat_message_fold_less`）：它是气泡 chrome，
+  独立可点，不抢正文的链接 / 剧透命中，也不影响长按菜单与多选。
+- 折叠只影响绘制：`MessageDto.message` 始终是全文，复制、转发、编辑、引用都用全文。
+- 展开状态按 **message id** 存在 `ChatScreen`（`expandedTextIds`），不放进气泡内：
+  `LazyColumn` 复用行时不会把上一条消息的展开态串到别条；`remember(threadMode)`
+  让状态在离开会话或切换话题时自然清空。
+- 跳转（深链 / 引用 / 置顶 / 提及与表态）与高亮会先展开目标消息，
+  等一帧重新测量行高再滚动，命中落在折叠区下方也能看到。
+- 不折叠：撤回与删除（`mergeChatItems` 直接过滤）、系统消息、邀请卡片、聊天记录卡片、
+  占位消息，以及还没发出去的待发气泡（`PendingBubble`，正文还不完整）。
+  收藏消息页与转发记录页不复用 `MessageBody`，保持紧凑，不给展开入口。
+- 行数上限 30 与 PWA（chahua#683）、Apple（chahua-apple#67）共用同一规则；
+  输入框按 UTF-8 字节数预检属于后端 cap（chahua#682），不在折叠这批里做。
+
 ## 3. 链接预览
 
 三条链路都接通了，缺一条预览就出不来：
