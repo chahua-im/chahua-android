@@ -62,9 +62,15 @@
 
 实现：`ui/share/DeepLinks.kt`、`ui/splash/SplashActivity.kt`、`AndroidManifest.xml`。
 
-- 目标域 `chahua.app`（`autoVerify`）：`/m/`、`/chats/chat/`、`/chats/join/`；
+- 目标域 `chahua.app`（`autoVerify`）：`/m/`、`/chats/chat/`、`/chats/saved`、`/chats/join/`；
 - 解析规则：永久链接 16 字节大端 `chatId ‖ messageId`；会话路由同时兼容
   `/chats/chat/{id}[/thread/{root}]` 与旧式 `/chats/{id}`；定位参数接受 `?message=` 与 `#msg=`；
+- 会话内二级页面也都能直达：`/chats/chat/{id}/pins`、`/chats/chat/{id}/thread/{root}/pins`
+  （进会话并展开置顶）、`/chats/saved`（设置 tab 的收藏页）、
+  `/chats/chat/{id}/message/{mid}/forwarded[/{bundleId}]` 与
+  `/chats/saved/{savedId}/forwarded[/{bundleId}]`（转发记录，来源分别是会话与收藏）；
+- `SplashActivity` 实现 `onNewIntent`：进程已经在聊天页 / 转发记录页时再点链接，
+  系统会把 intent 投递给栈里的 Splash，不实现就毫无反应；
 - 解析全部基于 `java.net.URI`（保留 `android.net.Uri` 重载），因此规则有单元测试覆盖；
 - 永久链接与邀请链接统一用页面域生成，不再拼 API 基址；
 - 站点侧需要部署的 `assetlinks.json` 模板与校验步骤见 `tools/well-known/README.md`。
