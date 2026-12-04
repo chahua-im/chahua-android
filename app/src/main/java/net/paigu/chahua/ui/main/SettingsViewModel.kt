@@ -18,6 +18,7 @@ import net.paigu.chahua.core.BatteryOptimization
 import net.paigu.chahua.R
 import net.paigu.chahua.data.LinkOpenModeOption
 import net.paigu.chahua.data.SessionManager
+import net.paigu.chahua.data.local.ChatListSyncClock
 import net.paigu.chahua.data.UpdateChecker
 import net.paigu.chahua.data.VideoCache
 import net.paigu.chahua.data.VideoThumbnail
@@ -102,6 +103,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 AppGraph.session.setServerUrl(url)
                 // 换后端：旧服务器的同步游标与缓存消息都不可复用。
                 runCatching { AppGraph.messageCache.clearAll() }
+                runCatching { AppGraph.chatListCache.clearAll() }
+                ChatListSyncClock.reset()
                 AppGraph.messageSync.reset(clearPersisted = true)
                 AppGraph.conversationWatches.reset()
                 AppGraph.store.clear()
@@ -140,6 +143,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     AppGraph.messageSync.reset(clearPersisted = true)
                     AppGraph.conversationWatches.reset()
                     AppGraph.store.clear()
+                    // 换账号后列表要用目标账号自己的缓存：新鲜度归零，重新走一次 restore/回源。
+                    ChatListSyncClock.reset()
                     AppGraph.engine.reconnectNow()
                     // 切换后确保后台消息服务仍在运行（WebSocket 与推送都挂在它上面）；
                     // 服务启动失败不影响切换本身。
@@ -194,6 +199,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 AppGraph.messageSync.reset(clearPersisted = true)
                 AppGraph.conversationWatches.reset()
                 AppGraph.store.clear()
+                ChatListSyncClock.reset()
                 AppGraph.engine.reconnectNow()
                 if (remaining == 0) {
                     _uiState.value = _uiState.value.copy(loggedOut = true)
@@ -414,6 +420,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 .onSuccess {
                     if (wasActive) {
                         runCatching { AppGraph.messageCache.clearAll() }
+                        runCatching { AppGraph.chatListCache.clearAll() }
+                        ChatListSyncClock.reset()
                         AppGraph.messageSync.reset(clearPersisted = true)
                         AppGraph.conversationWatches.reset()
                         AppGraph.store.clear()
@@ -458,6 +466,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 // 再删缓存目录，最后重开，否则会留下"索引说已缓存、文件没了"的脏条目。
                 VideoCache.clearAll()
                 AppGraph.messageCache.clearAll()
+                AppGraph.chatListCache.clearAll()
+                ChatListSyncClock.reset()
                 AppGraph.imageLoader.diskCache?.clear()
                 AppGraph.imageLoader.memoryCache?.clear()
                 VideoThumbnail.clearMemory()
@@ -485,6 +495,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             runCatching { AppGraph.pushRegistration.unregister() }
             val cacheAccount = AppGraph.messageCacheAccount()
             runCatching { AppGraph.messageCache.clearAccount(cacheAccount) }
+            runCatching { AppGraph.chatListCache.clearAccount(cacheAccount) }
+            ChatListSyncClock.reset()
             AppGraph.messageSync.reset(clearPersisted = true)
             AppGraph.conversationWatches.reset()
             AppGraph.session.clear()

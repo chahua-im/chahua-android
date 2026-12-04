@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import net.paigu.chahua.core.AppGraph
 import net.paigu.chahua.R
+import net.paigu.chahua.data.local.ChatListSyncClock
 import net.paigu.chahua.data.models.FriendRequestHistoryEntryDto
 import net.paigu.chahua.data.models.FriendResponse
 import net.paigu.chahua.data.realtime.ConversationRef
@@ -65,6 +66,8 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
     val workingRequestId: StateFlow<String?> = _workingRequestId.asStateFlow()
 
     init {
+        // 先用磁盘缓存铺底：冷启动 / 切标签时列表立刻有内容，网络返回后再覆盖。
+        viewModelScope.launch { restoreFromCache() }
         // 列表数据或归档数据变化时，把“可见的会话行”同步给 watchStates，
         // 由服务端返回这些会话的绝对未读（含静音、提及、表态规则）。
         viewModelScope.launch {
@@ -124,22 +127,72 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
     private val _requestsLoading = MutableStateFlow(false)
     val requestsLoading: StateFlow<Boolean> = _requestsLoading.asStateFlow()
 
-    fun loadChats() {
+    /**
+     * 用磁盘缓存铺底。
+     *
+     * 主页 Fragment 切标签会重建 ViewModel：
+     * - 群聊 / 话题在进程级 store 里，同一账号每进程只读一次盘；
+     * - 归档列表是 ViewModel 自己的状态，每次重建都从磁盘恢复（否则窗口内的
+     *   「跳过请求」会让归档入口空掉）。
+     */
+    private suspend fun restoreFromCache() {
+        val key = AppGraph.messageCacheAccount()
+
+        if (restoredAccountKey != key) {
+            restoredAccountKey = key
+            val cached = runCatching { AppGraph.chatListCache.loadChats(key) }.getOrNull()
+            if (cached != null) {
+                if (store.chats.value.isEmpty() && cached.chats.isNotEmpty()) {
+                    store.setChats(cached.chats)
+                }
+                if (store.threads.value.isEmpty() && cached.threads.isNotEmpty()) {
+                    store.setThreads(cached.threads)
+                }
+                // 故意不标记新鲜度：冷启动仍要回源一次（列表已先上屏，不阻塞），
+                // 只有真正请求成功后计时才生效，之后的标签切换才不重复请求。
+            }
+        }
+
+        val archived = runCatching { AppGraph.chatListCache.loadArchived(key) }.getOrNull()
+        if (archived != null) {
+            if (_archivedChats.value.isEmpty()) _archivedChats.value = archived.chats
+            if (_archivedThreads.value.isEmpty()) _archivedThreads.value = archived.threads
+        }
+    }
+
+    fun loadChats(force: Boolean = false) {
+        val key = AppGraph.messageCacheAccount()
+        // 缓存里已有会话且还在新鲜度窗口内：切标签 / 重进主页都不再请求。
+        if (!force && store.chats.value.isNotEmpty() && ChatListSyncClock.chatsFresh(key)) {
+            loadArchived()
+            return
+        }
         viewModelScope.launch {
             _loading.value = true
             runCatching { store.setChats(api.chats(limit = 100).chats) }
-                .onSuccess { _error.value = null }
+                .onSuccess {
+                    _error.value = null
+                    ChatListSyncClock.markChats(key)
+                }
                 .onFailure { _error.value = it.message }
             _loading.value = false
         }
         loadArchived()
     }
 
-    fun loadThreads() {
+    fun loadThreads(force: Boolean = false) {
+        val key = AppGraph.messageCacheAccount()
+        if (!force && store.threads.value.isNotEmpty() && ChatListSyncClock.threadsFresh(key)) {
+            loadArchived()
+            return
+        }
         viewModelScope.launch {
             _loading.value = true
             runCatching { store.setThreads(api.threads(limit = 100).threads) }
-                .onSuccess { _error.value = null }
+                .onSuccess {
+                    _error.value = null
+                    ChatListSyncClock.markThreads(key)
+                }
                 .onFailure { _error.value = it.message }
             _loading.value = false
         }
@@ -147,14 +200,26 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
     }
 
     /** “全部”标签：同时加载群组与话题，群组在前、话题在后展示。 */
-    fun loadAll() {
+    fun loadAll(force: Boolean = false) {
+        val key = AppGraph.messageCacheAccount()
+        val chatsFresh = store.chats.value.isNotEmpty() && ChatListSyncClock.chatsFresh(key)
+        val threadsFresh = store.threads.value.isNotEmpty() && ChatListSyncClock.threadsFresh(key)
+        if (!force && chatsFresh && threadsFresh) {
+            loadArchived()
+            return
+        }
         viewModelScope.launch {
             _loading.value = true
             runCatching {
-                val chatsResp = api.chats(limit = 100)
-                val threadsResp = api.threads(limit = 100)
-                store.setChats(chatsResp.chats)
-                store.setThreads(threadsResp.threads)
+                // 只补真正过期的部分：另一个标签刚拉过就不必重复请求。
+                if (!chatsFresh) {
+                    store.setChats(api.chats(limit = 100).chats)
+                    ChatListSyncClock.markChats(key)
+                }
+                if (!threadsFresh) {
+                    store.setThreads(api.threads(limit = 100).threads)
+                    ChatListSyncClock.markThreads(key)
+                }
             }
                 .onSuccess { _error.value = null }
                 .onFailure { _error.value = it.message }
@@ -163,14 +228,25 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
         loadArchived()
     }
 
-    /** 拉取已归档的群聊与话题，用于话题列表顶部的“已归档”入口。*/
-    fun loadArchived() {
+    /** 拉取已归档的群聊与话题，用于话题列表顶部的“已归档”入口。 */
+    fun loadArchived(force: Boolean = false) {
+        val key = AppGraph.messageCacheAccount()
+        if (!force && ChatListSyncClock.archivedFresh(key)) return
         viewModelScope.launch {
             runCatching {
                 val chatsResp = api.chats(limit = 100, archived = true)
                 val threadsResp = api.threads(limit = 100, archived = true)
                 _archivedChats.value = chatsResp.chats
                 _archivedThreads.value = threadsResp.threads
+            }.onSuccess {
+                ChatListSyncClock.markArchived(key)
+                runCatching {
+                    AppGraph.chatListCache.saveArchived(
+                        key,
+                        _archivedChats.value,
+                        _archivedThreads.value,
+                    )
+                }
             }
         }
     }
@@ -184,8 +260,12 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
             _friendsLoading.value = true
             _friendsError.value = null
             // 好友页按“全部”页的会话样式展示（最后一条消息、时间、未读），
-            // 先同步一次会话列表保证 DM 数据可用；失败不影响好友列表展示。
-            runCatching { store.setChats(api.chats(limit = 100).chats) }
+            // 只有会话列表不在新鲜度窗口内才补一次请求：切标签不再重复拉。
+            val accountKey = AppGraph.messageCacheAccount()
+            if (!ChatListSyncClock.chatsFresh(accountKey)) {
+                runCatching { store.setChats(api.chats(limit = 100).chats) }
+                    .onSuccess { ChatListSyncClock.markChats(accountKey) }
+            }
             runCatching {
                 val friendsResp = api.friends()
                 val countResp = api.pendingFriendRequestCount()
@@ -312,5 +392,11 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
         AppGraph.conversationWatches.unwatchStateScopes(realtimeOwner)
         AppGraph.presence.unwatch(presenceOwner)
         super.onCleared()
+    }
+
+    private companion object {
+        /** 已经用磁盘缓存铺过底的账号：每个账号每个进程只恢复一次。 */
+        @Volatile
+        private var restoredAccountKey: String? = null
     }
 }
