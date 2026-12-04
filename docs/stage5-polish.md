@@ -98,7 +98,11 @@ Web 端登录落地页把会话令牌拼在链接里，App 直接接管登录：
 `ui/chat/components/ChatBubbles.kt`。
 
 - 接收：`ACTION_SEND` / `ACTION_SEND_MULTIPLE`（文本、图片、视频、任意文件），
-  选会话后投递；文件 + 文字按服务端规则拆两条；未登录/空内容直接提示并关闭；
+  以及 `ACTION_VIEW` + `content://`（文件管理器 / QQ 文件详情这类「打开方式」入口，
+  URI 只放在 `intent.data` 上），选会话后投递；文件 + 文字按服务端规则拆两条；
+  未登录/空内容直接提示并关闭；
+- 附件元数据按 provider 实际列名读取（`display_name`/`_display_name`、`size`/`_size`），
+  大小未知或超过 25MB 的文件先落缓存目录再流式上传，避免把大文件读进内存；
 - 发送：消息菜单「分享到其它应用」，正文 + 站内永久链接走 `Intent.createChooser`。
 
 ## 7. 设置页修复
