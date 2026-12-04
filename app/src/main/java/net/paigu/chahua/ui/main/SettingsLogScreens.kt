@@ -165,7 +165,7 @@ internal fun AppLogViewerScreen(
                 }
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(filtered.asReversed(), key = { "${it.timeMillis}-${it.tag}-${it.message.hashCode()}" }) { entry ->
+                    items(filtered.asReversed(), key = { it.seq }) { entry ->
                         Text(
                             text = formatLogEntry(entry),
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
