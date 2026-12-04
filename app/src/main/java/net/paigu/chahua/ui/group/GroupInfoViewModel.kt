@@ -19,7 +19,10 @@ import net.paigu.chahua.data.models.GroupInfoDto
 import net.paigu.chahua.data.models.InviteResponse
 import net.paigu.chahua.data.models.MemberDto
 import net.paigu.chahua.data.models.MessageDto
+import net.paigu.chahua.data.models.ROLE_ADMIN
 import net.paigu.chahua.data.models.SavedMessageDto
+import net.paigu.chahua.data.models.SpeakingMode
+import net.paigu.chahua.data.models.UserDto
 import java.time.Instant
 
 enum class AttachmentFilter(val apiKind: String) {
@@ -48,11 +51,31 @@ data class GroupInfoUiState(
     val membersLoadingMore: Boolean = false,
     val membersCursor: Int? = null,
     val membersSearchQuery: String = "",
+    val canManageMembers: Boolean = false,
+    /** 正在执行成员操作的目标 uid；用于行内 loading 与防重复点击。 */
+    val mutatingUid: Int? = null,
     val saving: Boolean = false,
     val avatarUploading: Boolean = false,
     val invites: List<InviteResponse> = emptyList(),
     val loadingInvites: Boolean = false,
     val creatingInvite: Boolean = false,
+    val sendingInvite: Boolean = false,
+    /** 群级/成员级发言权限写入中。 */
+    val speakingSaving: Boolean = false,
+    /** 成员变动消息可见范围写入中。 */
+    val membershipSaving: Boolean = false,
+    val threads: List<MessageDto> = emptyList(),
+    val threadsCursor: String? = null,
+    val threadsLoaded: Boolean = false,
+    val loadingThreads: Boolean = false,
+    val loadingMoreThreads: Boolean = false,
+    val participants: List<UserDto> = emptyList(),
+    val participantsThreadId: String? = null,
+    val participantsCursor: Int? = null,
+    val loadingParticipants: Boolean = false,
+    /** 用于「需先在该群」的邀请条件：我可选的群列表。 */
+    val groups: List<net.paigu.chahua.data.models.GroupSelectorItem> = emptyList(),
+    val groupsLoading: Boolean = false,
 )
 
 class GroupInfoViewModel(application: Application) : AndroidViewModel(application) {
@@ -233,6 +256,7 @@ class GroupInfoViewModel(application: Application) : AndroidViewModel(applicatio
                         membersLoading = false,
                         members = resp.members,
                         membersCursor = resp.nextCursor,
+                        canManageMembers = resp.canManageMembers,
                     )
                 }
                 .onFailure {
@@ -331,9 +355,298 @@ class GroupInfoViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    // ---- 群管理：成员变动消息可见范围 / 发言权限 ----
+
+    /**
+     * 更新成员变动消息可见范围（members / admins / nobody）。
+     *
+     * 服务端只在读取、实时扇出与未读统计时按策略过滤，消息本身始终落库，
+     * 因此这里只需回写群资料快照。
+     */
+    fun setMembershipVisibility(visibility: String, onResult: (Boolean) -> Unit) {
+        val chatId = chatId ?: return
+        if (_uiState.value.membershipSaving) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(membershipSaving = true)
+            runCatching {
+                api.updateGroupInfo(
+                    chatId = chatId,
+                    body = net.paigu.chahua.data.models.UpdateGroupBody(
+                        membershipMessageVisibility = visibility,
+                    ),
+                )
+            }
+                .onSuccess { info ->
+                    store.setChatMuted(chatId, info.mutedUntil)
+                    _uiState.value = _uiState.value.copy(
+                        membershipSaving = false,
+                        info = info,
+                    )
+                    onResult(true)
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(
+                        membershipSaving = false,
+                        error = it.message,
+                    )
+                    onResult(false)
+                }
+        }
+    }
+
+    /** 更新群级发言权限（仅管理员）。[SpeakingMode.all] 的顺序即严格程度。 */
+    fun setGroupSpeakingMode(mode: String, onResult: (Boolean) -> Unit) {
+        val chatId = chatId ?: return
+        val info = _uiState.value.info ?: return
+        if (_uiState.value.speakingSaving) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(speakingSaving = true)
+            runCatching { api.updateGroupSpeakingMode(chatId, mode) }
+                .onSuccess { saved ->
+                    _uiState.value = _uiState.value.copy(
+                        speakingSaving = false,
+                        info = info.copy(
+                            speakingMode = saved.speakingMode,
+                            effectiveSpeakingMode = effectiveMode(
+                                role = info.myRole,
+                                groupMode = saved.speakingMode,
+                                memberMode = info.mySpeakingMode,
+                            ),
+                        ),
+                    )
+                    onResult(true)
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(
+                        speakingSaving = false,
+                        error = it.message,
+                    )
+                    onResult(false)
+                }
+        }
+    }
+
+    /** 更新成员的个人发言限制；设为管理员会清除个人限制，由服务端处理。 */
+    fun setMemberSpeakingMode(uid: Int, mode: String, onResult: (Boolean) -> Unit) {
+        val chatId = chatId ?: return
+        if (_uiState.value.mutatingUid != null) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(mutatingUid = uid)
+            runCatching { api.updateMemberSpeakingMode(chatId, uid, mode) }
+                .onSuccess { saved ->
+                    val current = _uiState.value
+                    _uiState.value = current.copy(
+                        mutatingUid = null,
+                        members = current.members.map { member ->
+                            if (member.uid == uid) {
+                                member.copy(role = saved.role ?: member.role, speakingMode = saved.speakingMode)
+                            } else {
+                                member
+                            }
+                        },
+                        info = current.info?.takeIf { myUid() == uid }?.let { info ->
+                            info.copy(
+                                mySpeakingMode = saved.speakingMode,
+                                effectiveSpeakingMode = saved.effectiveSpeakingMode,
+                            )
+                        } ?: current.info,
+                    )
+                    onResult(true)
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(mutatingUid = null, error = it.message)
+                    onResult(false)
+                }
+        }
+    }
+
+    /** 设为/解除管理员。升级会清掉目标的个人发言限制，与服务端语义一致。 */
+    fun setMemberRole(uid: Int, role: String, onResult: (Boolean) -> Unit) {
+        val chatId = chatId ?: return
+        if (_uiState.value.mutatingUid != null) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(mutatingUid = uid)
+            runCatching { api.updateMemberRole(chatId, uid, role) }
+                .onSuccess { updated ->
+                    val current = _uiState.value
+                    _uiState.value = current.copy(
+                        mutatingUid = null,
+                        members = current.members.map { if (it.uid == uid) updated else it },
+                    )
+                    onResult(true)
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(mutatingUid = null, error = it.message)
+                    onResult(false)
+                }
+        }
+    }
+
+    /**
+     * 移除成员（管理员）。
+     *
+     * [deleteMessages] 取 `last24h` / `all`，省略表示保留该成员的历史消息。
+     */
+    fun removeMember(uid: Int, deleteMessages: String?, onResult: (Boolean) -> Unit) {
+        val chatId = chatId ?: return
+        if (_uiState.value.mutatingUid != null) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(mutatingUid = uid)
+            runCatching { api.removeMember(chatId, uid, deleteMessages) }
+                .onSuccess {
+                    val current = _uiState.value
+                    _uiState.value = current.copy(
+                        mutatingUid = null,
+                        members = current.members.filterNot { it.uid == uid },
+                    )
+                    onResult(true)
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(mutatingUid = null, error = it.message)
+                    onResult(false)
+                }
+        }
+    }
+
+    // ---- 群内话题 / 参与者 ----
+
+    /** 拉群内话题首页；[refresh] 为 true 时丢弃已加载的页。 */
+    fun loadThreads(refresh: Boolean = false) {
+        val chatId = chatId ?: return
+        if (_uiState.value.loadingThreads || _uiState.value.loadingMoreThreads) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(loadingThreads = true)
+            runCatching { api.chatThreads(chatId = chatId, limit = 20) }
+                .onSuccess { resp ->
+                    val current = _uiState.value
+                    _uiState.value = current.copy(
+                        loadingThreads = false,
+                        threadsLoaded = true,
+                        threads = if (refresh) resp.threads else (current.threads + resp.threads)
+                            .distinctBy { it.id },
+                        threadsCursor = resp.nextCursor,
+                    )
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(loadingThreads = false, error = it.message)
+                }
+        }
+    }
+
+    fun loadMoreThreads() {
+        val chatId = chatId ?: return
+        val cursor = _uiState.value.threadsCursor ?: return
+        if (_uiState.value.loadingThreads || _uiState.value.loadingMoreThreads) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(loadingMoreThreads = true)
+            runCatching { api.chatThreads(chatId = chatId, limit = 20, cursor = cursor) }
+                .onSuccess { resp ->
+                    val current = _uiState.value
+                    _uiState.value = current.copy(
+                        loadingMoreThreads = false,
+                        threads = (current.threads + resp.threads).distinctBy { it.id },
+                        threadsCursor = resp.nextCursor,
+                    )
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(loadingMoreThreads = false, error = it.message)
+                }
+        }
+    }
+
+    /** 拉某个话题的参与者（作者集合）。 */
+    fun loadParticipants(threadRootId: String) {
+        val chatId = chatId ?: return
+        if (_uiState.value.loadingParticipants) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                loadingParticipants = true,
+                participantsThreadId = threadRootId,
+            )
+            runCatching { api.threadParticipants(chatId = chatId, threadRootId = threadRootId) }
+                .onSuccess { resp ->
+                    val current = _uiState.value
+                    _uiState.value = current.copy(
+                        loadingParticipants = false,
+                        participants = resp.participants,
+                        participantsCursor = resp.nextCursor,
+                    )
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(
+                        loadingParticipants = false,
+                        error = it.message,
+                    )
+                }
+        }
+    }
+
+    fun loadMoreParticipants() {
+        val chatId = chatId ?: return
+        val threadRootId = _uiState.value.participantsThreadId ?: return
+        val cursor = _uiState.value.participantsCursor ?: return
+        if (_uiState.value.loadingParticipants) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(loadingParticipants = true)
+            runCatching {
+                api.threadParticipants(chatId, threadRootId, limit = 100, cursor = cursor)
+            }
+                .onSuccess { resp ->
+                    val current = _uiState.value
+                    _uiState.value = current.copy(
+                        loadingParticipants = false,
+                        participants = (current.participants + resp.participants).distinctBy { it.uid },
+                        participantsCursor = resp.nextCursor,
+                    )
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(
+                        loadingParticipants = false,
+                        error = it.message,
+                    )
+                }
+        }
+    }
+
+    fun clearParticipants() {
+        _uiState.value = _uiState.value.copy(
+            participants = emptyList(),
+            participantsThreadId = null,
+            participantsCursor = null,
+        )
+    }
+
+    /** 拉「需先在该群」条件可选的群列表（我所在的群）。 */
+    fun loadSelectableGroups() {
+        if (_uiState.value.groupsLoading) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(groupsLoading = true)
+            runCatching { api.groupSearch(limit = 100) }
+                .onSuccess { resp ->
+                    _uiState.value = _uiState.value.copy(
+                        groupsLoading = false,
+                        groups = resp.groups.filterNot { it.id == chatId },
+                    )
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(groupsLoading = false, error = it.message)
+                }
+        }
+    }
+
+    /** 群级与个人限制取更严格者；管理员豁免。与服务端 `effective_mode` 同规则。 */
+    private fun effectiveMode(role: String?, groupMode: String, memberMode: String?): String {
+        if (role == ROLE_ADMIN) return SpeakingMode.UNRESTRICTED
+        val member = memberMode ?: SpeakingMode.UNRESTRICTED
+        val groupIndex = SpeakingMode.all.indexOf(groupMode)
+        val memberIndex = SpeakingMode.all.indexOf(member)
+        return SpeakingMode.all[maxOf(groupIndex, memberIndex).coerceAtLeast(0)]
+    }
+
+    private fun myUid(): Int = AppGraph.session.snapshot().me?.uid ?: -1
+
     /** 更新群名称与简介（管理员）。 */
-    fun updateInfo(
-        name: String,
+    fun updateInfo(        name: String,
         description: String,
         onDone: () -> Unit,
         onError: (String) -> Unit,
@@ -453,12 +766,32 @@ class GroupInfoViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun createInvite(onCreated: (InviteResponse) -> Unit) {
+    /**
+     * 创建邀请码。
+     *
+     * [inviteType] 取 `generic` / `targeted` / `membership`；有效期由 [expiresAt]
+     * （RFC3339）表达，`null` 表示永久有效。
+     */
+    fun createInvite(
+        inviteType: String = "generic",
+        targetUid: Int? = null,
+        requiredChatId: String? = null,
+        expiresAt: String? = null,
+        onCreated: (InviteResponse) -> Unit,
+    ) {
         val chatId = chatId ?: return
         if (_uiState.value.creatingInvite) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(creatingInvite = true)
-            runCatching { api.createInvite(chatId = chatId, inviteType = "generic") }
+            runCatching {
+                api.createInvite(
+                    chatId = chatId,
+                    inviteType = inviteType,
+                    targetUid = targetUid,
+                    requiredChatId = requiredChatId,
+                    expiresAt = expiresAt,
+                )
+            }
                 .onSuccess { invite ->
                     _uiState.value = _uiState.value.copy(
                         creatingInvite = false,
@@ -471,6 +804,50 @@ class GroupInfoViewModel(application: Application) : AndroidViewModel(applicatio
                         creatingInvite = false,
                         error = it.message,
                     )
+                }
+        }
+    }
+
+    /**
+     * 把邀请码作为邀请卡片发到指定会话（`POST /invites/send`）。
+     *
+     * 服务端校验：来源群必须是当前用户管理的群；目标会话要满足成员关系、
+     * 好友关系与发言权限。[inviteId] 省略时会当场新建一条 generic 邀请。
+     */
+    fun sendInviteToChat(
+        inviteId: String?,
+        destinationChatId: String,
+        onResult: (Boolean) -> Unit,
+    ) {
+        val chatId = chatId ?: return
+        if (_uiState.value.sendingInvite) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(sendingInvite = true)
+            runCatching {
+                api.sendInviteMessage(
+                    sourceChatId = chatId,
+                    destinationChatId = destinationChatId,
+                    inviteId = inviteId,
+                    clientGeneratedId = "android-invite-${java.util.UUID.randomUUID()}",
+                )
+            }
+                .onSuccess { resp ->
+                    _uiState.value = _uiState.value.copy(
+                        sendingInvite = false,
+                        invites = if (_uiState.value.invites.any { it.id == resp.invite.id }) {
+                            _uiState.value.invites
+                        } else {
+                            listOf(resp.invite) + _uiState.value.invites
+                        },
+                    )
+                    onResult(true)
+                }
+                .onFailure {
+                    _uiState.value = _uiState.value.copy(
+                        sendingInvite = false,
+                        error = it.message,
+                    )
+                    onResult(false)
                 }
         }
     }
@@ -489,15 +866,24 @@ class GroupInfoViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    /**
+     * 退出会话。
+     *
+     * 群聊 = 自己退群；私聊 = 解除好友（服务端没有「删 DM」接口，
+     * 解除好友后该 DM 变为只读，历史保留）。
+     */
     fun leaveGroup(onResult: (Boolean) -> Unit) {
         val chatId = chatId ?: return
         val uid = AppGraph.session.snapshot().me?.uid ?: return
         if (_uiState.value.leaving) return
+        val peerUid = _uiState.value.info?.takeIf { it.isDm }?.peer?.uid
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(leaving = true)
-            runCatching { api.leaveGroup(chatId, uid) }
+            runCatching {
+                if (peerUid != null) api.removeFriend(peerUid) else api.leaveGroup(chatId, uid)
+            }
                 .onSuccess {
-                    store.removeChat(chatId)
+                    if (peerUid == null) store.removeChat(chatId)
                     onResult(true)
                 }
                 .onFailure {

@@ -149,6 +149,55 @@ class ApiClient(
         }
     }
 
+    /**
+     * 流式上传并回报进度。
+     *
+     * [onProgress] 收到 (已写字节, 总字节)；总字节未知时传 -1。上传队列用它驱动
+     * 附件气泡上的进度环，因此回调在 IO 线程上触发，调用方自行切换线程。
+     */
+    suspend fun uploadStreamWithProgress(
+        uploadUrl: String,
+        headers: Map<String, String>,
+        content: () -> InputStream,
+        contentType: String,
+        contentLength: Long?,
+        onProgress: (written: Long, total: Long) -> Unit,
+    ) {
+        val total = contentLength ?: -1L
+        val body = object : RequestBody() {
+            override fun contentType(): MediaType? = contentType.toMediaType()
+
+            override fun contentLength(): Long = total
+
+            override fun writeTo(sink: okio.BufferedSink) {
+                val input = content()
+                var written = 0L
+                try {
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        sink.write(buffer, 0, read)
+                        written += read
+                        onProgress(written, total)
+                    }
+                } finally {
+                    input.close()
+                }
+            }
+        }
+        val builder = Request.Builder().url(uploadUrl).put(body)
+        headers.forEach { (k, v) -> builder.header(k, v) }
+        withContextIO {
+            val response = okHttpClient.newCall(builder.build()).execute()
+            response.use { r ->
+                if (!r.isSuccessful) {
+                    throw ApiException(r.code, "上传失败: ${r.body?.string() ?: r.message}")
+                }
+            }
+        }
+    }
+
     /** multipart 上传：用于贴纸等文件字段 + 文本字段。 */
     /** 流式上传（用于视频/大文件），避免把整个文件读入内存。 */
     suspend fun uploadStream(

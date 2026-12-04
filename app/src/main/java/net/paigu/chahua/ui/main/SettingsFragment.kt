@@ -97,6 +97,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -193,6 +194,11 @@ class SettingsFragment : Fragment() {
                                     ),
                                 )
                             },
+                            onAddAccount = {
+                                // 新增账号只需要打开登录页；登录成功后 AuthActivity 会以新账号
+                                // 回到主界面，旧账号仍留在本机账号列表里。
+                                startActivity(Intent(requireContext(), AuthActivity::class.java))
+                            },
                         )
                     }
                     if (wideFallback) {
@@ -251,9 +257,11 @@ private fun SettingsScreen(
     stickerDiscoveryViewModel: StickerDiscoveryViewModel,
     logViewerViewModel: LogViewerViewModel,
     onLoggedOut: () -> Unit,
+    onAddAccount: () -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val sessionState by viewModel.sessionState.collectAsState(initial = SessionManager.SessionState())
+    val accounts by viewModel.accountsState.collectAsState()
     val settings by viewModel.settingsState.collectAsState(initial = AppGraph.settings.snapshot())
     val updateState by viewModel.updateState.collectAsState()
     val context = LocalContext.current
@@ -261,6 +269,8 @@ private fun SettingsScreen(
     var pageName by rememberSaveable { mutableStateOf(SettingsPage.HOME.name) }
     var selectedPackId by rememberSaveable { mutableStateOf<String?>(null) }
     var notificationCategory by rememberSaveable { mutableStateOf(NotificationCategory.GROUP) }
+    // 账号切换底部弹窗的显隐（点设置主页的账号卡片打开）。
+    var accountSwitcherOpen by rememberSaveable { mutableStateOf(false) }
 
     // 页面名来自 rememberSaveable：升级后枚举项可能变化，未知值回落到主页而不是崩溃。
     val page = remember(pageName) {
@@ -313,6 +323,11 @@ private fun SettingsScreen(
         onBack = ::navigateBack,
     )
 
+    // 每个设置子页面的滚动位置按页面名保存：返回上一页时恢复原来的滚动位置，
+    // 而不是重新从顶部开始。页面参数（贴纸包、通知分类）不参与 key，
+    // 因为进入这些页面必然经过它们的上级页面，不会出现同名页面互相覆盖。
+    val pageStateHolder = rememberSaveableStateHolder()
+
     AnimatedContent(
         targetState = page,
         modifier = Modifier.fillMaxSize(),
@@ -323,27 +338,53 @@ private fun SettingsScreen(
         },
         label = "settingsPage",
     ) { targetPage ->
+        pageStateHolder.SaveableStateProvider(targetPage.name) {
         when (targetPage) {
-        SettingsPage.HOME -> HomeScreen(
-            sessionState = sessionState,
-            developerEnabled = settings.developerEnabled,
-            onOpenGeneral = { navigate(SettingsPage.GENERAL) },
-            onOpenChatSettings = { navigate(SettingsPage.CHAT) },
-            onOpenSavedMessages = { navigate(SettingsPage.SAVED_MESSAGES) },
-            onOpenAppearance = { navigate(SettingsPage.APPEARANCE) },
-            onOpenStickers = { navigate(SettingsPage.STICKERS) },
-            onOpenNotifications = { navigate(SettingsPage.NOTIFICATIONS) },
-            onOpenFriendVerification = { navigate(SettingsPage.FRIEND_VERIFICATION) },
-            onOpenPrivacy = { navigate(SettingsPage.PRIVACY) },
-            onOpenAdvanced = { navigate(SettingsPage.ADVANCED) },
-            onOpenDeveloper = { navigate(SettingsPage.DEVELOPER) },
-            onRevealDeveloper = { viewModel.setDeveloperEnabled(true) },
-            onLogout = viewModel::logout,
-        )
+        SettingsPage.HOME -> {
+            HomeScreen(
+                sessionState = sessionState,
+                developerEnabled = settings.developerEnabled,
+                onOpenGeneral = { navigate(SettingsPage.GENERAL) },
+                onOpenChatSettings = { navigate(SettingsPage.CHAT) },
+                onOpenSavedMessages = { navigate(SettingsPage.SAVED_MESSAGES) },
+                onOpenAppearance = { navigate(SettingsPage.APPEARANCE) },
+                onOpenStickers = { navigate(SettingsPage.STICKERS) },
+                onOpenNotifications = { navigate(SettingsPage.NOTIFICATIONS) },
+                onOpenPrivacy = { navigate(SettingsPage.PRIVACY) },
+                onOpenAdvanced = { navigate(SettingsPage.ADVANCED) },
+                onOpenDeveloper = { navigate(SettingsPage.DEVELOPER) },
+                onRevealDeveloper = { viewModel.setDeveloperEnabled(true) },
+                onAccountClick = { accountSwitcherOpen = true },
+                onLogout = viewModel::logout,
+            )
+            if (accountSwitcherOpen) {
+                AccountSwitcherSheet(
+                    accounts = accounts,
+                    currentKey = sessionState.accounts.firstOrNull { it.active }?.key,
+                    onSelect = { key ->
+                        // 切换成功后收起弹窗；失败时保留弹窗，Toast 由 ViewModel 统一提示。
+                        viewModel.switchAccount(key) { ok ->
+                            if (ok) accountSwitcherOpen = false
+                        }
+                    },
+                    onRemove = { key -> viewModel.removeAccount(key) },
+                    onAddAccount = {
+                        // 新增账号：打开登录页，登录成功后以新账号身份回到主界面。
+                        accountSwitcherOpen = false
+                        onAddAccount()
+                    },
+                    onManage = {
+                        // 管理已经内联到每行的「退出该账号」，不单独开管理页。
+                    },
+                    onDismiss = { accountSwitcherOpen = false },
+                )
+            }
+        }
         SettingsPage.GENERAL -> GeneralScreen(
             currentLanguage = AppLanguage.from(settings.language),
             enterToSend = settings.enterToSend,
             showAvatarsInMessages = settings.showAvatarsInMessages,
+            compressImages = settings.compressImages,
             replyWithMention = settings.replyWithMention,
             tapTitleToScrollTop = settings.tapTitleToScrollTop,
             plusOneEnabled = settings.plusOneEnabled,
@@ -358,6 +399,7 @@ private fun SettingsScreen(
             onOpenCache = { navigate(SettingsPage.CACHE) },
             onEnterToSendChange = viewModel::setEnterToSend,
             onShowAvatarsInMessagesChange = viewModel::setShowAvatarsInMessages,
+            onCompressImagesChange = viewModel::setCompressImages,
             onReplyWithMentionChange = viewModel::setReplyWithMention,
             onTapTitleToScrollTopChange = viewModel::setTapTitleToScrollTop,
             onPlusOneEnabledChange = viewModel::setPlusOneEnabled,
@@ -520,6 +562,7 @@ private fun SettingsScreen(
             viewModel = logViewerViewModel,
             onBack = { navigate(SettingsPage.DEVELOPER) },
         )
+        }
         }
     }
 }

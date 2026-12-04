@@ -1,17 +1,22 @@
 package net.paigu.chahua.ui.main
 
 import android.app.Application
+import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.paigu.chahua.core.AppGraph
 import net.paigu.chahua.core.BatteryOptimization
 import net.paigu.chahua.R
+import net.paigu.chahua.data.SessionManager
 import net.paigu.chahua.data.UpdateChecker
 import net.paigu.chahua.data.VideoCache
 import net.paigu.chahua.data.VideoThumbnail
@@ -61,6 +66,20 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     private val _updateState = MutableStateFlow(UpdateUiState())
     val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
+
+    /**
+     * 已保存的账号列表（含当前账号）。
+     *
+     * 直接复用 [sessionState]：`SessionState.accounts` 已经带 active 标记，
+     * 这样界面只有一个真相来源，不会出现列表和当前账号不同步。
+     */
+    val accountsState: StateFlow<List<SessionManager.AccountSummary>> = AppGraph.session.sessionState
+        .map { it.accounts }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            AppGraph.session.snapshot().accounts,
+        )
 
     val sessionState = AppGraph.session.sessionState
     val settingsState = AppGraph.settings.settingsState
@@ -114,6 +133,92 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun dismissMessage() {
         _uiState.value = _uiState.value.copy(message = null)
+    }
+
+    /**
+     * 切换到同一设备上保存的另一个账号。
+     *
+     * 只清理「内存里的旧账号残留」：同步游标、会话监听、内存 store 与实时连接；
+     * **不清消息磁盘缓存**——缓存目录本来就按 host+uid 隔离，切回来还能直接用。
+     */
+    fun switchAccount(key: String, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val target = AppGraph.session.snapshot().accounts.firstOrNull { it.key == key }
+            val ok = runCatching {
+                if (!AppGraph.session.switchAccount(key)) {
+                    false
+                } else {
+                    AppGraph.messageSync.reset(clearPersisted = true)
+                    AppGraph.conversationWatches.reset()
+                    AppGraph.store.clear()
+                    AppGraph.engine.reconnectNow()
+                    // 切换后确保后台消息服务仍在运行（WebSocket 与推送都挂在它上面）；
+                    // 服务启动失败不影响切换本身。
+                    runCatching { AppGraph.startMessaging(getApplication()) }
+                    true
+                }
+            }.getOrDefault(false)
+            if (ok) {
+                _uiState.value = _uiState.value.copy(message = getString(R.string.settings_saved))
+                Toast.makeText(
+                    getApplication(),
+                    getString(R.string.accounts_switched, displayName(target)),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } else {
+                _uiState.value = _uiState.value.copy(
+                    message = getString(R.string.accounts_switch_failed),
+                )
+                Toast.makeText(
+                    getApplication(),
+                    getString(R.string.accounts_switch_failed),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+            onDone(ok)
+        }
+    }
+
+    /**
+     * 从本机账号列表移除某个账号（「退出该账号」）。
+     *
+     * 移除当前账号时会话变成未登录，需要同样重建连接；移除其它账号不影响当前登录态，
+     * 所以不做任何重置。
+     */
+    fun removeAccount(key: String) {
+        viewModelScope.launch {
+            val wasActive = AppGraph.session.snapshot().accounts
+                .firstOrNull { it.key == key }?.active == true
+            val remaining = runCatching { AppGraph.session.removeAccount(key) }.getOrDefault(-1)
+            if (remaining < 0) {
+                _uiState.value = _uiState.value.copy(
+                    message = getString(R.string.accounts_switch_failed),
+                )
+                Toast.makeText(
+                    getApplication(),
+                    getString(R.string.accounts_switch_failed),
+                    Toast.LENGTH_SHORT,
+                ).show()
+                return@launch
+            }
+            if (wasActive) {
+                AppGraph.messageSync.reset(clearPersisted = true)
+                AppGraph.conversationWatches.reset()
+                AppGraph.store.clear()
+                AppGraph.engine.reconnectNow()
+                if (remaining == 0) {
+                    _uiState.value = _uiState.value.copy(loggedOut = true)
+                    return@launch
+                }
+            }
+            _uiState.value = _uiState.value.copy(message = getString(R.string.accounts_removed))
+        }
+    }
+
+    /** 账号显示名：昵称为空时退回占位文案，避免 Toast / 列表出现空白。 */
+    private fun displayName(account: SessionManager.AccountSummary?): String {
+        val name = account?.username?.trim().orEmpty()
+        return name.ifEmpty { getString(R.string.accounts_unknown_user) }
     }
 
     fun setShowAllTab(enabled: Boolean) {
@@ -246,6 +351,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setShowAvatarsInMessages(enabled: Boolean) {
         viewModelScope.launch { AppGraph.settings.setShowAvatarsInMessages(enabled) }
+    }
+
+    fun setCompressImages(enabled: Boolean) {
+        viewModelScope.launch { AppGraph.settings.setCompressImages(enabled) }
     }
 
     fun setPinnedReactions(reactions: List<String>) {
@@ -442,7 +551,29 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             AppGraph.conversationWatches.reset()
             AppGraph.session.clear()
             AppGraph.store.clear()
-            _uiState.value = _uiState.value.copy(loggedOut = true)
+            // 退出登录只退出「当前这个账号」：本机还有别的账号时，直接把最近添加的
+            // 那个恢复成登录态，不用回登录页重新输入密码；没有别的账号才跳登录页。
+            val remaining = AppGraph.session.snapshot().accounts
+            val next = remaining.lastOrNull()
+            val switched = next != null &&
+                runCatching { AppGraph.session.switchAccount(next.key) }.getOrDefault(false)
+            if (next != null && switched) {
+                AppGraph.messageSync.reset(clearPersisted = true)
+                AppGraph.conversationWatches.reset()
+                AppGraph.store.clear()
+                AppGraph.engine.reconnectNow()
+                // 退出时先停了后台服务，切到剩余账号后要把它重新拉起来。
+                runCatching { AppGraph.startMessaging(getApplication()) }
+                // 新账号还没有推送订阅，顺手补一次（失败静默，不影响切换）。
+                runCatching { AppGraph.pushRegistration.registerIfPossible(force = true) }
+                Toast.makeText(
+                    getApplication(),
+                    getString(R.string.accounts_switched, displayName(next)),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } else {
+                _uiState.value = _uiState.value.copy(loggedOut = true)
+            }
         }
     }
 

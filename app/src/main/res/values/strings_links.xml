@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 站内链接（App Links / 深链）与系统分享（收 / 发）相关的文案。 -->
+<resources>
+    <!-- 分享出去 -->
+    <string name="share_chooser_title">Share via</string>
+    <string name="share_placeholder_sticker">[Sticker]</string>
+    <string name="share_placeholder_media">[Image / video]</string>
+    <string name="share_placeholder_file">[File]</string>
+    <string name="share_placeholder_empty">[Message]</string>
+
+    <!-- 接收分享 -->
+    <string name="share_pick_chat_title">Share to chat</string>
+    <string name="share_pick_chat_search_hint">Search chats</string>
+    <string name="share_pick_chat_empty">No matching chats</string>
+    <string name="share_content_label">Shared content</string>
+    <string name="share_attachment_count">%1$d attachment(s)</string>
+    <string name="share_sending">Sending…</string>
+    <string name="share_sent_toast">Shared to %1$s</string>
+    <string name="share_failed_toast">Share failed: %1$s</string>
+    <string name="share_login_required">Sign in first, then share again</string>
+    <string name="share_no_content">Nothing to share</string>
+    <string name="share_read_failed">Cannot read the shared file</string>
+    <string name="share_cancel">Cancel</string>
+</resources>

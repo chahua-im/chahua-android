@@ -41,11 +41,23 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <intent-filter>
+            <!-- App Links：站内链接直接进 App（页面域 chahua.app，需部署
+                 https://chahua.app/.well-known/assetlinks.json 才能免去选择浏览器）。
+                 覆盖消息永久链接 /m/ 与 Web 端会话深链 /chats/chat/。
+                 邀请链接 /chats/join/ 由 InviteRedeemActivity 单独声明，避免同一路径
+                 被两个 Activity 抢答（会出现二选一弹窗）。 -->
+            <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="*" android:pathPrefix="/m/" />
+                <data
+                    android:scheme="https"
+                    android:host="chahua.app"
+                    android:pathPrefix="/m/" />
+                <data
+                    android:scheme="https"
+                    android:host="chahua.app"
+                    android:pathPrefix="/chats/chat/" />
             </intent-filter>
         </activity>
 
@@ -78,13 +90,56 @@
             android:theme="@style/Theme.HelloWorldChahua"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- 邀请兑换页：原本只由站内打开，现在同时作为 /chats/join/ 的 App Links 入口，
+             所以必须 exported；页面只读取 intent.data / EXTRA_INVITE_CODE 预填邀请码，
+             兑换仍要用户手动确认，未登录时由接口返回错误提示，不会崩溃。 -->
         <activity
             android:name=".ui.invite.InviteRedeemActivity"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/app_name"
             android:resizeableActivity="true"
             android:theme="@style/Theme.HelloWorldChahua"
-            android:windowSoftInputMode="adjustResize" />
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="chahua.app"
+                    android:pathPrefix="/chats/join/" />
+            </intent-filter>
+        </activity>
+
+        <!-- 系统分享接收端：其它应用「分享」过来的文本 / 图片 / 视频 / 文件，
+             选一个会话后直接投递并退出。 -->
+        <activity
+            android:name=".ui.share.ShareReceiverActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="@string/share_pick_chat_title"
+            android:theme="@style/Theme.HelloWorldChahua"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
 
         <activity
             android:name=".ui.chat.ForwardedRecordsActivity"

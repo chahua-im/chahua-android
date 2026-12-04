@@ -1,0 +1,17 @@
+<resources>
+    <!-- 多账号切换：同一设备保存多个已登录账号，设置页可直接切换，无需重新输入密码。 -->
+    <string name="accounts_title">账号切换</string>
+    <string name="accounts_switch_hint">点选账号即可切换，无需重新输入密码。</string>
+    <string name="accounts_add">添加账号</string>
+    <string name="accounts_logout_one">退出该账号</string>
+    <string name="accounts_logout_one_confirm">确定退出该账号？</string>
+    <string name="accounts_logout_one_confirm_body">本机保存的登录信息会被删除，之后需要重新登录。</string>
+    <string name="accounts_current">当前</string>
+    <string name="accounts_switched">已切换到 %1$s</string>
+    <string name="accounts_count_hint">共 %1$d 个账号</string>
+    <string name="accounts_row_subtitle">UID：%1$d · %2$s</string>
+    <string name="accounts_unknown_user">未知账号</string>
+    <string name="accounts_empty">还没有保存的账号</string>
+    <string name="accounts_switch_failed">切换账号失败</string>
+    <string name="accounts_removed">已退出该账号</string>
+</resources>

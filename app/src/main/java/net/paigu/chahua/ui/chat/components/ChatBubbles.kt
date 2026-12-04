@@ -3,7 +3,6 @@ package net.paigu.chahua.ui.chat.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.net.Uri
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -44,7 +43,9 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Send
@@ -91,8 +92,8 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.launch
 import net.paigu.chahua.R
-import net.paigu.chahua.core.AppGraph
 import net.paigu.chahua.data.FontSizeOption
+import net.paigu.chahua.data.SessionManager
 import net.paigu.chahua.data.models.MessageDto
 import net.paigu.chahua.data.models.UserDto
 import net.paigu.chahua.data.models.canForward
@@ -108,9 +109,8 @@ import net.paigu.chahua.ui.common.formatTime
 import net.paigu.chahua.ui.common.markdown.rememberChatMarkdownText
 import net.paigu.chahua.ui.common.renderMentionsAsText
 import net.paigu.chahua.ui.media.MediaViewerItem
+import net.paigu.chahua.ui.share.DeepLinks
 import net.paigu.chahua.ui.theme.LocalAppSettings
-import java.nio.ByteBuffer
-import java.util.Base64
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -165,6 +165,14 @@ internal fun MessageBubble(
     onOpenInvite: (String) -> Unit = {},
     /** 深链 / 跳转定位到的消息：短暂高亮一下，帮助用户找到位置。 */
     highlighted: Boolean = false,
+    /**
+     * 「分享到其它应用」入口（**预留钩子，默认不传即可**）。
+     *
+     * 本轮只提供工具函数（[net.paigu.chahua.ui.share.ShareIntents.shareMessage]）与这个回调位，
+     * 不在本文件里加菜单项：长按菜单正被并行改动，避免合并冲突。接入方在菜单里加一项后
+     * 回调这里即可，其余逻辑（正文 + 永久链接 + 系统选择器）已经就绪。
+     */
+    onShareMessage: ((MessageDto) -> Unit)? = null,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var anchorBounds by remember { mutableStateOf(IntRect.Zero) }
@@ -411,8 +419,26 @@ internal fun MessageBubble(
                     fun mediaViewerItems() = mediaAttachments.map {
                         MediaViewerItem(it.url, it.kind, it.fileName)
                     }
+                    // 两张以上图片/视频走相册方格；单张仍按原尺寸展示。
+                    val visualAttachments = message.attachments.filter {
+                        it.kind.startsWith("image") || it.kind.startsWith("video")
+                    }
+                    if (visualAttachments.size >= 2) {
+                        MediaAlbumGrid(
+                            attachments = visualAttachments,
+                            onClick = { attachment ->
+                                val index = mediaAttachments
+                                    .indexOfFirst { it.id == attachment.id }
+                                    .coerceAtLeast(0)
+                                onOpenMedia(mediaViewerItems(), index)
+                            },
+                        )
+                    }
                     message.attachments.forEach { attachment ->
                         when {
+                            visualAttachments.size >= 2 &&
+                                (attachment.kind.startsWith("image") ||
+                                    attachment.kind.startsWith("video")) -> Unit
                             attachment.kind.startsWith("audio") -> Unit
                             attachment.kind.startsWith("image") -> {
                                 AuthAsyncImage(
@@ -658,7 +684,6 @@ internal fun MessageBubble(
                                                 val link = buildPermalinkUrl(
                                                     chatId = message.chatId,
                                                     messageId = message.id,
-                                                    apiBase = AppGraph.session.snapshot().serverUrl,
                                                 )
                                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE)
                                                     as ClipboardManager
@@ -668,6 +693,19 @@ internal fun MessageBubble(
                                                     R.string.chat_link_copied,
                                                     Toast.LENGTH_SHORT,
                                                 ).show()
+                                            },
+                                        ),
+                                    )
+                                }
+                                // 分享到其它应用：正文 + 站内永久链接（调用方负责具体实现）。
+                                onShareMessage?.let { share ->
+                                    add(
+                                        MessageActionItem(
+                                            label = stringResource(R.string.chat_share_to_app),
+                                            icon = Icons.Filled.Share,
+                                            onClick = {
+                                                menuExpanded = false
+                                                share(message)
                                             },
                                         ),
                                     )
@@ -809,15 +847,19 @@ internal fun chatItemKey(item: ChatItem): String = when (item) {
     is ChatItem.Pending -> "p:${item.pending.clientGeneratedId}"
 }
 
-private fun buildPermalinkUrl(chatId: String, messageId: String, apiBase: String): String {
-    val uri = Uri.parse(apiBase.trimEnd('/'))
-    val origin = "${uri.scheme}://${uri.authority}"
-    val bytes = ByteBuffer.allocate(16)
-        .putLong(chatId.toLong())
-        .putLong(messageId.toLong())
-        .array()
-    val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-    return "$origin/m/$encoded"
+/**
+ * 消息永久链接：页面域 + `/m/{base64url(chatId|messageId)}`。
+ *
+ * 不能用 API 域（`https://chahui.app/_api`）拼：那个地址在浏览器里打不开，也不属于
+ * App Links 声明的 host。id 不是数字（本地占位消息）时退化成会话深链 + `#msg=` 定位。
+ */
+private fun buildPermalinkUrl(chatId: String, messageId: String): String {
+    val encoded = DeepLinks.encodePermalink(chatId, messageId)
+    return if (encoded != null) {
+        "${SessionManager.PAGE_ORIGIN}/m/$encoded"
+    } else {
+        "${SessionManager.PAGE_ORIGIN}/chats/chat/$chatId#msg=$messageId"
+    }
 }
 
 @Composable
@@ -828,6 +870,8 @@ internal fun PendingBubble(
     myUid: Int,
     showAvatar: Boolean,
     onAvatarClick: (UserDto) -> Unit,
+    onRetry: (String) -> Unit,
+    onCancel: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -919,14 +963,66 @@ internal fun PendingBubble(
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                if (pending.failed) {
+                    Icon(
+                        Icons.Filled.ErrorOutline,
+                        contentDescription = stringResource(R.string.chat_send_failed_short),
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                } else if (pending.uploading && pending.uploadProgress != null) {
+                    // 有进度就画确定进度环，否则保持转圈。
+                    CircularProgressIndicator(
+                        progress = { pending.uploadProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    )
+                } else {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                }
             }
-            Text(
-                text = stringResource(R.string.chat_sending),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.sp,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = when {
+                        pending.failed -> pending.error
+                            ?: stringResource(R.string.chat_send_failed_short)
+                        pending.uploading -> stringResource(
+                            R.string.chat_uploading_percent,
+                            ((pending.uploadProgress ?: 0f) * 100).toInt(),
+                        )
+                        else -> stringResource(R.string.chat_sending)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (pending.failed) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    fontSize = 10.sp,
+                    maxLines = 2,
+                )
+                if (pending.failed) {
+                    Text(
+                        text = stringResource(R.string.retry),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .clickable { onRetry(pending.clientGeneratedId) }
+                            .padding(start = 8.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.chat_recall),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .clickable { onCancel(pending.clientGeneratedId) }
+                            .padding(start = 8.dp),
+                    )
+                }
+            }
         }
         if (showAvatar) {
             Spacer(modifier = Modifier.width(8.dp))

@@ -39,6 +39,8 @@ import net.paigu.chahua.data.models.StickerPackSummaryDto
 import net.paigu.chahua.data.models.StickerDetailResponse
 import net.paigu.chahua.data.models.StickerSummaryDto
 import net.paigu.chahua.data.models.UploadUrlRequest
+import net.paigu.chahua.data.outbox.OutboxAttachment
+import net.paigu.chahua.data.outbox.OutboxEntry
 import net.paigu.chahua.data.models.UserDto
 import net.paigu.chahua.data.MAX_DISTINCT_REACTIONS_PER_MESSAGE
 import net.paigu.chahua.data.MAX_REACTIONS_PER_USER_PER_MESSAGE
@@ -58,6 +60,9 @@ import java.util.UUID
 /** 消息变化后多久写一次本地缓存（合并连续到达的消息，避免频繁 IO）。 */
 private const val CACHE_WRITE_DEBOUNCE_MS = 800L
 
+/** 单张图片的上传上限：超过就拒绝发送，避免把超大原图塞进对象存储。 */
+private const val MAX_IMAGE_BYTES = 20L * 1024 * 1024
+
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private val api = AppGraph.api
@@ -67,6 +72,29 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _chatId = MutableStateFlow<String?>(null)
     private val _threadId = MutableStateFlow<String?>(null)
     private val _pending = MutableStateFlow<List<PendingMessage>>(emptyList())
+
+    /**
+     * 队列记录里只有贴纸 ID，气泡要显示原图：发送贴纸时把摘要记在这里。
+     *
+     * 不持久化——重启后贴纸气泡退化成普通占位，服务端确认后立即被真实消息替换。
+     */
+    private val pendingStickers = mutableMapOf<String, StickerSummaryDto>()
+
+    /** 把待发队列记录投影成气泡用的本地模型。 */
+    private fun net.paigu.chahua.data.outbox.OutboxEntry.toPendingMessage(): PendingMessage =
+        PendingMessage(
+            clientGeneratedId = clientGeneratedId,
+            text = text,
+            attachmentLocalUri = attachments.firstOrNull()?.uri,
+            createdAt = createdAt,
+            replyToId = replyToId,
+            attachmentKind = attachments.firstOrNull()?.kind ?: "image",
+            attachmentCount = attachments.size.coerceAtLeast(1),
+            sticker = pendingStickers[clientGeneratedId],
+            state = state,
+            uploadProgress = uploadProgress,
+            error = error,
+        )
     private val _uiState = MutableStateFlow(ChatUiState())
     private val _messages = MutableStateFlow<List<ChatItem>>(emptyList())
     private val _stickerPanel = MutableStateFlow(StickerPanelUiState())
@@ -135,6 +163,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private var currentKey: String? = null
     private var messageJob: Job? = null
     private var syncEventJob: Job? = null
+    private var speakingJob: Job? = null
+    private var outboxJob: Job? = null
     private var mentionSearchJob: Job? = null
     /** 进入会话时读取本地消息缓存（首屏秒开 / 离线可读）。 */
     private var cacheLoadJob: Job? = null
@@ -172,6 +202,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         initialized = true
         messageJob?.cancel()
         syncEventJob?.cancel()
+        speakingJob?.cancel()
+        outboxJob?.cancel()
         cacheLoadJob?.cancel()
         cacheSaveJob?.cancel()
         // 切换会话时丢弃上一个会话的已读状态与待发请求，避免串会话。
@@ -249,6 +281,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         isDm = info.kind == "dm",
                         peer = info.peer,
                         title = dmTitle ?: if (title.isBlank() || title == chatId) info.name else title,
+                        speakingMode = info.speakingMode,
+                        mySpeakingMode = info.mySpeakingMode
+                            ?: net.paigu.chahua.data.models.SpeakingMode.UNRESTRICTED,
+                        effectiveSpeakingMode = info.effectiveSpeakingMode ?: info.speakingMode,
+                        canViewMembershipMessages = info.membershipMessagePolicy?.canView ?: true,
                     )
                     if (info.kind == "dm") {
                         // 私聊已读回执：进入会话时取一次对端可见游标，之后靠事件 + REST 刷新。
@@ -269,6 +306,35 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         hydrateMessageCache(chatId, threadId)
         loadMessages()
         initialMessageId?.let { jumpToMessage(it) }
+        // 待发队列：当前会话的本地气泡直接由队列投影，切走会话再回来、进程重启后都还在。
+        outboxJob?.cancel()
+        outboxJob = viewModelScope.launch {
+            AppGraph.outbox.entries.collect { entries ->
+                _pending.value = entries
+                    .filter { it.chatId == chatId && it.threadId == threadId }
+                    .sortedBy { it.createdAt }
+                    .map { it.toPendingMessage() }
+            }
+        }
+        // 发言权限：群级事件与「我的成员级事件」到达时立刻更新输入区可用性。
+        speakingJob = viewModelScope.launch {
+            combine(
+                store.groupSpeakingModes,
+                store.memberSpeakingModes,
+            ) { groups, members -> groups[chatId] to members["$chatId:${myUid()}"] }
+                .collect { (groupEvent, memberEvent) ->
+                    if (groupEvent == null && memberEvent == null) return@collect
+                    val current = _uiState.value
+                    val group = groupEvent?.speakingMode ?: current.speakingMode
+                    val mine = memberEvent?.speakingMode ?: current.mySpeakingMode
+                    val role = memberEvent?.role ?: current.myRole
+                    _uiState.value = current.copy(
+                        speakingMode = group,
+                        mySpeakingMode = mine,
+                        effectiveSpeakingMode = effectiveSpeakingMode(role, group, mine),
+                    )
+                }
+        }
         // 定向通知（@ / 回复 / 表态）到达时刷新跳转目标列表。
         viewModelScope.launch {
             store.notificationEvents.collect { event ->
@@ -1037,41 +1103,101 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         UserDto(uid = it.uid, avatarUrl = it.avatarUrl, name = it.username)
     } ?: UserDto(uid = -1)
 
-    /** 恢复 / 保存当前会话的输入草稿。 */
-    suspend fun loadDraft(): String =
-        AppGraph.settings.chatDraft(_chatId.value.orEmpty(), _threadId.value)
+    /**
+     * 群级与个人限制合并后的有效发言模式（管理员豁免）。
+     *
+     * 与服务端 `speaking::effective_mode` 同规则：取枚举序更大（更严格）的一档。
+     */
+    private fun effectiveSpeakingMode(role: String?, groupMode: String, memberMode: String): String {
+        if (role == net.paigu.chahua.data.models.ROLE_ADMIN) {
+            return net.paigu.chahua.data.models.SpeakingMode.UNRESTRICTED
+        }
+        val order = net.paigu.chahua.data.models.SpeakingMode.all
+        val groupIndex = order.indexOf(groupMode).coerceAtLeast(0)
+        val memberIndex = order.indexOf(memberMode).coerceAtLeast(0)
+        return order[maxOf(groupIndex, memberIndex)]
+    }
 
-    suspend fun saveDraft(text: String) =
-        AppGraph.settings.saveChatDraft(_chatId.value.orEmpty(), _threadId.value, text)
+    /** 发言受限时输入框的占位文案；不受限返回 null。 */
+    fun speakingPlaceholderRes(): Int? {
+        val state = _uiState.value
+        val mode = state.effectiveSpeakingMode
+        val groupMode = state.speakingMode
+        return when {
+            state.threadMode && mode != net.paigu.chahua.data.models.SpeakingMode.READ_ONLY -> null
+            !state.threadMode && groupMode == net.paigu.chahua.data.models.SpeakingMode.THREADS_ONLY &&
+                mode == net.paigu.chahua.data.models.SpeakingMode.THREADS_ONLY ->
+                R.string.speaking_placeholder_threads_only
+            !state.threadMode && mode == net.paigu.chahua.data.models.SpeakingMode.REPLIES_ONLY ->
+                R.string.speaking_placeholder_replies_only
+            mode == net.paigu.chahua.data.models.SpeakingMode.READ_ONLY ->
+                R.string.speaking_placeholder_read_only
+            mode == net.paigu.chahua.data.models.SpeakingMode.THREADS_ONLY ->
+                R.string.speaking_placeholder_threads_only
+            else -> null
+        }
+    }
 
+    /** 当前是否可以发送（话题内回复只看「禁止发言」）。 */
+    fun canSendHere(): Boolean = !_uiState.value.speakingBlocked
+
+    /** 被发言权限挡住时给一次提示。 */
+    fun notifySpeakingBlocked() {
+        setNotice(getString(speakingPlaceholderRes() ?: R.string.speaking_placeholder_read_only))
+    }
+
+    /**
+     * 把发送失败的错误转成用户能懂的文案。
+     *
+     * 服务端在发言受限时返回 403 + `{"code":"speakingRestricted","effectiveSpeakingMode":…}`，
+     * 这里识别出来并换成当前有效模式对应的说明。
+     */
+    private fun sendFailureText(error: Throwable): String {
+        val raw = error.message.orEmpty()
+        if (raw.contains("speakingRestricted")) {
+            val mode = net.paigu.chahua.data.models.SpeakingMode.all
+                .firstOrNull { raw.contains("effectiveSpeakingMode\":\"$it") }
+                ?: _uiState.value.effectiveSpeakingMode
+            val res = when (mode) {
+                net.paigu.chahua.data.models.SpeakingMode.THREADS_ONLY ->
+                    R.string.speaking_placeholder_threads_only
+                net.paigu.chahua.data.models.SpeakingMode.REPLIES_ONLY ->
+                    R.string.speaking_placeholder_replies_only
+                else -> R.string.speaking_placeholder_read_only
+            }
+            return getString(R.string.chat_send_failed, getString(res))
+        }
+        return getString(R.string.chat_send_failed, raw)
+    }
+
+    /** 恢复当前会话的输入草稿（正文 + 回复目标）。 */
+    suspend fun loadDraft(): net.paigu.chahua.data.ChatDraftState =
+        AppGraph.settings.chatDraftState(_chatId.value.orEmpty(), _threadId.value)
+
+    /** 保存草稿；不传 [replyToId] 时沿用当前回复目标。 */
+    suspend fun saveDraft(text: String, replyToId: String? = _uiState.value.replyTarget?.id) =
+        AppGraph.settings.saveChatDraft(
+            chatId = _chatId.value.orEmpty(),
+            threadId = _threadId.value,
+            text = text,
+            replyToId = replyToId,
+        )
+
+    /** 发送文字消息：入队后由待发队列负责上传/发送/重试。 */
     fun sendText(text: String) {
         val chatId = _chatId.value ?: return
         val reply = _uiState.value.replyTarget
         val threadId = _threadId.value
-        val pending = PendingMessage(
-            clientGeneratedId = "android-${UUID.randomUUID()}",
-            text = text,
-            attachmentLocalUri = null,
-            createdAt = Instant.now().toString(),
-            replyToId = reply?.id,
-        )
-        _pending.update { it + pending }
-        _uiState.value = _uiState.value.copy(replyTarget = null)
-        viewModelScope.launch {
-            engine.sendMessage(
+        AppGraph.outbox.submit(
+            AppGraph.outbox.textEntry(
                 chatId = chatId,
+                threadId = threadId,
                 text = text,
                 replyToId = reply?.id,
-                replyRootId = threadId,
-                clientGeneratedId = pending.clientGeneratedId,
                 metadata = draftMetadata(text),
-            )
-                .onSuccess { removePending(pending.clientGeneratedId) }
-                .onFailure {
-                    removePending(pending.clientGeneratedId)
-                    _uiState.value = _uiState.value.copy(error = getString(R.string.chat_send_failed, it.message))
-                }
-        }
+            ),
+        )
+        _uiState.value = _uiState.value.copy(replyTarget = null)
     }
 
     /**
@@ -1084,30 +1210,24 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val text = message.message?.takeIf { it.isNotBlank() } ?: return
         val chatId = _chatId.value ?: return
         val threadId = _threadId.value
-        val pending = PendingMessage(
-            clientGeneratedId = "android-${UUID.randomUUID()}",
-            text = text,
-            attachmentLocalUri = null,
-            createdAt = Instant.now().toString(),
-            replyToId = null,
-        )
-        _pending.update { it + pending }
-        viewModelScope.launch {
-            engine.sendMessage(
+        AppGraph.outbox.submit(
+            AppGraph.outbox.textEntry(
                 chatId = chatId,
+                threadId = threadId,
                 text = text,
                 replyToId = null,
-                replyRootId = threadId,
-                clientGeneratedId = pending.clientGeneratedId,
-            )
-                .onSuccess { removePending(pending.clientGeneratedId) }
-                .onFailure {
-                    removePending(pending.clientGeneratedId)
-                    _uiState.value = _uiState.value.copy(
-                        error = getString(R.string.chat_send_failed, it.message),
-                    )
-                }
-        }
+            ),
+        )
+    }
+
+    /** 重试一条失败的待发消息。 */
+    fun retryPending(clientGeneratedId: String) {
+        AppGraph.outbox.retry(clientGeneratedId)
+    }
+
+    /** 撤回一条还没发出去的待发消息。 */
+    fun cancelPending(clientGeneratedId: String) {
+        AppGraph.outbox.cancel(clientGeneratedId)
     }
 
     /** 选择图片后：上传到对象存储，再以附件形式发送消息。 */    /** 从输入框发送：可带文字 + 附件草稿，也可只发送文字。 */
@@ -1158,189 +1278,85 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.value = _uiState.value.copy(scrollToMessageId = null)
     }
 
-    /** 通用附件发送：读取 Uri -> 上传对象存储 -> 携带文字发送消息。 */
+    /**
+     * 通用附件发送：把附件描述交给待发队列，上传与发送都由队列负责。
+     *
+     * 服务端规则：`text` 消息只能带图片/视频；普通文件必须用 `file` 消息类型，
+     * 且 `file` 消息不能附带文字。因此「文件 + 文字」会拆成两条记录，先文字后文件。
+     */
     fun sendAttachment(text: String, attachment: DraftAttachment) {
         val chatId = _chatId.value ?: return
         val reply = _uiState.value.replyTarget
         val threadId = _threadId.value
         viewModelScope.launch {
-            var pending: PendingMessage? = null
-            try {
-                val context = getApplication<Application>()
-                val uri = Uri.parse(attachment.uriString)
-                val resolver = context.contentResolver
-                val mime = attachment.mimeType.ifBlank {
-                    resolver.getType(uri) ?: "application/octet-stream"
-                }
-                val name = attachment.fileName.ifBlank {
-                    queryDisplayName(uri) ?: "file_${System.currentTimeMillis()}"
-                }
-                val imageBytes = if (attachment.kind == "image") {
-                    resolver.openInputStream(uri)?.use { it.readBytes() }
-                        ?: throw IllegalStateException(getString(R.string.chat_read_file_failed))
-                } else {
-                    null
-                }
-                if (imageBytes != null && imageBytes.size > 20 * 1024 * 1024) {
-                    _uiState.value = _uiState.value.copy(
-                        error = getString(R.string.chat_image_too_large),
-                    )
-                    return@launch
-                }
-                val (width, height) = imageBytes?.let { imageBounds(it) } ?: (null to null)
-                val fileSize = imageBytes?.size?.toLong()
-                    ?: querySize(uri)
-                    ?: resolver.openInputStream(uri)?.use { it.readBytes().size.toLong() }
-                    ?: 0L
-                val created = PendingMessage(
-                    clientGeneratedId = "android-${UUID.randomUUID()}",
-                    text = text.ifBlank { null },
-                    attachmentLocalUri = attachment.uriString,
-                    createdAt = Instant.now().toString(),
-                    replyToId = reply?.id,
-                    attachmentKind = attachment.kind,
-                )
-                pending = created
-                _pending.update { it + created }
-                _uiState.value = _uiState.value.copy(replyTarget = null)
-
-                val upload = api.uploadUrl(
-                    UploadUrlRequest(
-                        filename = name,
-                        contentType = mime,
-                        size = fileSize,
-                        width = width,
-                        height = height,
-                    ),
-                )
-                if (imageBytes != null) {
-                    api.uploadFile(upload.uploadUrl, upload.uploadHeaders, imageBytes, mime)
-                } else {
-                    api.uploadStream(
-                        uploadUrl = upload.uploadUrl,
-                        headers = upload.uploadHeaders,
-                        content = {
-                            resolver.openInputStream(uri)
-                                ?: throw IllegalStateException(
-                                    getString(R.string.chat_read_file_failed),
-                                )
-                        },
-                        contentType = mime,
-                        contentLength = fileSize.takeIf { it > 0 },
-                    )
-                }
-                // 后端规则：text 消息只能带图片/视频；普通文件必须用 file 消息类型，
-                // 且 file 消息不能附带文字。因此文件+文字时先单独发送文字，再发送文件。
-                val isFile = attachment.kind == "file"
-                if (isFile && text.isNotBlank()) {
-                    engine.sendMessage(
+            val prepared = runCatching { describeAttachment(attachment) }.getOrElse { error ->
+                _uiState.value = _uiState.value.copy(error = sendFailureText(error))
+                return@launch
+            }
+            if (attachment.kind == "image" && (prepared.size ?: 0L) > MAX_IMAGE_BYTES) {
+                _uiState.value = _uiState.value.copy(error = getString(R.string.chat_image_too_large))
+                return@launch
+            }
+            val isFile = attachment.kind == "file"
+            if (isFile && text.isNotBlank()) {
+                AppGraph.outbox.submit(
+                    AppGraph.outbox.textEntry(
                         chatId = chatId,
+                        threadId = threadId,
                         text = text.trim(),
                         replyToId = reply?.id,
-                        replyRootId = threadId,
-                        clientGeneratedId = "android-${UUID.randomUUID()}",
-                    )
-                }
-                engine.sendMessage(
+                    ),
+                )
+            }
+            AppGraph.outbox.submit(
+                OutboxEntry(
+                    clientGeneratedId = AppGraph.outbox.newClientGeneratedId(),
                     chatId = chatId,
+                    threadId = threadId,
+                    messageType = if (isFile) "file" else "text",
                     text = if (isFile) null else text.ifBlank { null },
                     replyToId = reply?.id,
-                    replyRootId = threadId,
-                    attachmentIds = listOf(upload.attachmentId),
-                    messageType = if (isFile) "file" else "text",
-                    clientGeneratedId = created.clientGeneratedId,
+                    attachments = listOf(prepared),
                     metadata = if (isFile) null else draftMetadata(text),
-                )
-                    .onSuccess { removePending(created.clientGeneratedId) }
-                    .onFailure {
-                        removePending(created.clientGeneratedId)
-                        _uiState.value = _uiState.value.copy(error = getString(R.string.chat_send_failed, it.message))
-                    }
-            } catch (e: Exception) {
-                removePending(pending?.clientGeneratedId)
-                _uiState.value = _uiState.value.copy(error = getString(R.string.chat_send_failed, e.message))
-            }
+                    createdAt = Instant.now().toString(),
+                ),
+            )
+            _uiState.value = _uiState.value.copy(replyTarget = null)
         }
     }
 
-    /** 多张图片合并为一条消息发送：逐张上传，最后用全部附件 ID 发送一次。 */
+    /** 多张图片合并为一条消息发送：一条记录带全部附件，队列上传完再一次提交。 */
     fun sendImagesBatch(text: String, images: List<DraftAttachment>) {
         if (images.isEmpty()) return
         val chatId = _chatId.value ?: return
         val reply = _uiState.value.replyTarget
         val threadId = _threadId.value
         viewModelScope.launch {
-            var pending: PendingMessage? = null
-            try {
-                val context = getApplication<Application>()
-                val resolver = context.contentResolver
-                val first = images.first()
-                val created = PendingMessage(
-                    clientGeneratedId = "android-${UUID.randomUUID()}",
-                    text = text.ifBlank { null },
-                    attachmentLocalUri = first.uriString,
-                    createdAt = Instant.now().toString(),
-                    replyToId = reply?.id,
-                    attachmentKind = "image",
-                    attachmentCount = images.size,
-                )
-                pending = created
-                _pending.update { it + created }
-                _uiState.value = _uiState.value.copy(replyTarget = null)
-
-                val uploadedIds = mutableListOf<String>()
-                images.forEach { attachment ->
-                    val uri = Uri.parse(attachment.uriString)
-                    val mime = attachment.mimeType.ifBlank {
-                        resolver.getType(uri) ?: "image/jpeg"
-                    }
-                    val name = attachment.fileName.ifBlank {
-                        queryDisplayName(uri) ?: "file_${System.currentTimeMillis()}"
-                    }
-                    val imageBytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-                        ?: throw IllegalStateException(getString(R.string.chat_read_file_failed))
-                    if (imageBytes.size > 20 * 1024 * 1024) {
-                        removePending(created.clientGeneratedId)
-                        _uiState.value = _uiState.value.copy(
-                            error = getString(R.string.chat_image_too_large),
-                        )
-                        return@launch
-                    }
-                    val (width, height) = imageBounds(imageBytes)
-                    val upload = api.uploadUrl(
-                        UploadUrlRequest(
-                            filename = name,
-                            contentType = mime,
-                            size = imageBytes.size.toLong(),
-                            width = width,
-                            height = height,
-                        ),
-                    )
-                    api.uploadFile(upload.uploadUrl, upload.uploadHeaders, imageBytes, mime)
-                    uploadedIds += upload.attachmentId
-                }
-                engine.sendMessage(
-                    chatId = chatId,
-                    text = text.ifBlank { null },
-                    replyToId = reply?.id,
-                    replyRootId = threadId,
-                    attachmentIds = uploadedIds,
-                    clientGeneratedId = created.clientGeneratedId,
-                    metadata = draftMetadata(text),
-                )
-                    .onSuccess { removePending(created.clientGeneratedId) }
-                    .onFailure {
-                        removePending(created.clientGeneratedId)
-                        _uiState.value = _uiState.value.copy(
-                            error = getString(R.string.chat_send_failed, it.message),
-                        )
-                    }
-            } catch (e: Exception) {
-                removePending(pending?.clientGeneratedId)
-                _uiState.value = _uiState.value.copy(
-                    error = getString(R.string.chat_send_failed, e.message),
-                )
+            val prepared = images.mapNotNull { draft ->
+                runCatching { describeAttachment(draft) }.getOrNull()
             }
+            if (prepared.isEmpty()) {
+                _uiState.value = _uiState.value.copy(error = getString(R.string.chat_read_file_failed))
+                return@launch
+            }
+            if (prepared.any { (it.size ?: 0L) > MAX_IMAGE_BYTES }) {
+                _uiState.value = _uiState.value.copy(error = getString(R.string.chat_image_too_large))
+                return@launch
+            }
+            AppGraph.outbox.submit(
+                OutboxEntry(
+                    clientGeneratedId = AppGraph.outbox.newClientGeneratedId(),
+                    chatId = chatId,
+                    threadId = threadId,
+                    messageType = "text",
+                    text = text.ifBlank { null },
+                    replyToId = reply?.id,
+                    attachments = prepared,
+                    metadata = draftMetadata(text),
+                    createdAt = Instant.now().toString(),
+                ),
+            )
+            _uiState.value = _uiState.value.copy(replyTarget = null)
         }
     }
 
@@ -1349,34 +1365,48 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val chatId = _chatId.value ?: return
         val reply = _uiState.value.replyTarget
         val threadId = _threadId.value
-        val pending = PendingMessage(
-            clientGeneratedId = "android-${UUID.randomUUID()}",
-            text = null,
-            attachmentLocalUri = null,
-            createdAt = Instant.now().toString(),
+        val entry = OutboxEntry(
+            clientGeneratedId = AppGraph.outbox.newClientGeneratedId(),
+            chatId = chatId,
+            threadId = threadId,
+            messageType = "sticker",
+            stickerId = sticker.id,
             replyToId = reply?.id,
-            sticker = sticker,
+            createdAt = Instant.now().toString(),
         )
-        _pending.update { it + pending }
+        // 队列的记录只有贴纸 ID，本地气泡要显示原图，所以临时记住这次的贴纸摘要。
+        pendingStickers[entry.clientGeneratedId] = sticker
+        AppGraph.outbox.submit(entry)
         _uiState.value = _uiState.value.copy(replyTarget = null)
-        viewModelScope.launch {
-            engine.sendMessage(
-                chatId = chatId,
-                text = null,
-                replyToId = reply?.id,
-                replyRootId = threadId,
-                messageType = "sticker",
-                stickerId = sticker.id,
-                clientGeneratedId = pending.clientGeneratedId,
-            )
-                .onSuccess { removePending(pending.clientGeneratedId) }
-                .onFailure {
-                    removePending(pending.clientGeneratedId)
-                    _uiState.value = _uiState.value.copy(
-                        error = getString(R.string.chat_send_failed, it.message),
-                    )
-                }
+    }
+
+    /** 读取附件的元数据（名称、MIME、尺寸），不改动字节内容。 */
+    private suspend fun describeAttachment(attachment: DraftAttachment): OutboxAttachment {
+        val resolver = getApplication<Application>().contentResolver
+        val uri = Uri.parse(attachment.uriString)
+        val mime = attachment.mimeType.ifBlank {
+            resolver.getType(uri) ?: "application/octet-stream"
         }
+        val name = attachment.fileName.ifBlank {
+            queryDisplayName(uri) ?: "file_${System.currentTimeMillis()}"
+        }
+        val size = querySize(uri)
+        val bounds = if (attachment.kind == "image") {
+            runCatching {
+                resolver.openInputStream(uri)?.use { it.readBytes() }?.let { imageBounds(it) }
+            }.getOrNull()
+        } else {
+            null
+        }
+        return OutboxAttachment(
+            uri = attachment.uriString,
+            name = name,
+            mimeType = mime,
+            kind = attachment.kind,
+            width = bounds?.first,
+            height = bounds?.second,
+            size = size,
+        )
     }
 
     /** 压缩视频到本地缓存，完成后通过回调返回 file:// Uri。 */
@@ -1586,12 +1616,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 )
                     .onFailure {
                         _uiState.value = _uiState.value.copy(
-                            error = getString(R.string.chat_send_failed, it.message),
+                            error = sendFailureText(it),
                         )
                     }
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
-                    error = getString(R.string.chat_send_failed, e.message),
+                    error = sendFailureText(e),
                 )
             } finally {
                 onDone()
