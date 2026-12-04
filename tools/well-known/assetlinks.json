@@ -1,13 +1,14 @@
 [
   {
     "relation": [
-      "delegate_permission/common.handle_all_urls"
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
     ],
     "target": {
       "namespace": "android_app",
       "package_name": "net.paigu.chahua",
       "sha256_cert_fingerprints": [
-        "REPLACE_WITH_APP_SIGNING_SHA256"
+        "EA:F9:B5:02:94:55:58:21:D3:3A:D2:99:B4:F3:27:C5:0B:79:B6:92:3D:BA:35:CC:D9:AD:B1:8A:D9:D9:F9:16"
       ]
     }
   }
