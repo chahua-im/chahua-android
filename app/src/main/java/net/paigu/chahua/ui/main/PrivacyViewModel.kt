@@ -100,6 +100,8 @@ data class PrivacyUiState(
     /** key 为 [PrivacyExceptionKind]；null 表示尚未加载。 */
     val exceptions: Map<String, List<PrivacyException>> = emptyMap(),
     val exceptionsFailed: Map<String, Boolean> = emptyMap(),
+    /** 保存例外失败：只在底部提示，不打断页内其它操作。 */
+    val exceptionsSaveFailed: Map<String, Boolean> = emptyMap(),
     /** 正在保存的操作 key（类别 + uid，见 [exceptionBusyKey]）。 */
     val exceptionBusy: Set<String> = emptySet(),
     val friends: List<MemberSummaryDto> = emptyList(),
@@ -452,12 +454,21 @@ class PrivacyViewModel(application: Application) : AndroidViewModel(application)
      * 设置/取消某个好友的例外。
      *
      * [share] 为 null 表示删除例外（恢复跟随全局策略）。
+     * [onSaved] 只在写入成功后回调，界面用它收起好友选择器。
      */
-    fun setException(kind: String, user: MemberSummaryDto, share: Boolean?) {
+    fun setException(
+        kind: String,
+        user: MemberSummaryDto,
+        share: Boolean?,
+        onSaved: () -> Unit = {},
+    ) {
         val key = exceptionBusyKey(kind, user.uid)
         if (key in _uiState.value.exceptionBusy) return
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(exceptionBusy = _uiState.value.exceptionBusy + key)
+            _uiState.value = _uiState.value.copy(
+                exceptionBusy = _uiState.value.exceptionBusy + key,
+                exceptionsSaveFailed = _uiState.value.exceptionsSaveFailed - kind,
+            )
             val override = when (share) {
                 null -> "inherit"
                 true -> "share"
@@ -477,14 +488,16 @@ class PrivacyViewModel(application: Application) : AndroidViewModel(application)
                     _uiState.value = _uiState.value.copy(
                         exceptionBusy = _uiState.value.exceptionBusy - key,
                         exceptions = _uiState.value.exceptions + (kind to next.sortedBy { it.user.uid }),
+                        exceptionsSaveFailed = _uiState.value.exceptionsSaveFailed - kind,
                     )
+                    onSaved()
                     // 在线状态例外会影响已缓存的可见性；已读回执由服务端事件逐 DM 失效。
                     if (kind == PrivacyExceptionKind.PRESENCE) AppGraph.presence.refresh()
                 }
                 .onFailure {
                     _uiState.value = _uiState.value.copy(
                         exceptionBusy = _uiState.value.exceptionBusy - key,
-                        message = getString(R.string.privacy_save_failed, it.message.orEmpty()),
+                        exceptionsSaveFailed = _uiState.value.exceptionsSaveFailed + (kind to true),
                     )
                 }
         }
@@ -495,6 +508,7 @@ class PrivacyViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(
                 exceptionBusy = _uiState.value.exceptionBusy + "clear:$kind",
+                exceptionsSaveFailed = _uiState.value.exceptionsSaveFailed - kind,
             )
             runCatching { api.clearPrivacyExceptions(kind) }
                 .onSuccess {
@@ -507,7 +521,7 @@ class PrivacyViewModel(application: Application) : AndroidViewModel(application)
                 .onFailure {
                     _uiState.value = _uiState.value.copy(
                         exceptionBusy = _uiState.value.exceptionBusy - "clear:$kind",
-                        message = getString(R.string.privacy_save_failed, it.message.orEmpty()),
+                        exceptionsSaveFailed = _uiState.value.exceptionsSaveFailed + (kind to true),
                     )
                 }
         }

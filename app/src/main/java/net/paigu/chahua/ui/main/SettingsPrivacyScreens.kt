@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -26,7 +27,6 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -55,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -270,8 +271,16 @@ internal fun BlockedUsersScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     var profileUser by remember { mutableStateOf<MemberSummaryDto?>(null) }
+    val context = LocalContext.current
 
     LaunchedEffect(Unit) { viewModel.loadBlocks() }
+    // 解除拉黑是页内唯一会失败的操作：结果用 Toast 提示，列表按成功/失败各自更新。
+    LaunchedEffect(state.message) {
+        state.message?.let {
+            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            viewModel.dismissMessage()
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -642,7 +651,10 @@ internal fun ReadReceiptSettingsScreen(
 /**
  * 隐私例外区：按好友覆盖全局策略。
  *
- * 保存语义与 PWA 一致：选「分享/隐藏」写入覆盖值，点删除写回 `inherit`。
+ * 与 PWA 的 privacy-exceptions 一致：
+ * - 行内「移除」把覆盖值写回 `inherit`；
+ * - 点行或从选择器里挑好友后弹出「始终分享 / 始终隐藏」单选，未选不能保存；
+ * - 保存失败只在底部提示「保存失败，请重试」，选择器保持打开方便重试。
  */
 @Composable
 private fun PrivacyExceptionsSection(
@@ -652,8 +664,11 @@ private fun PrivacyExceptionsSection(
 ) {
     val rows = state.exceptions[kind]
     val failed = state.exceptionsFailed[kind] == true
+    val saveFailed = state.exceptionsSaveFailed[kind] == true
+    val busy = state.exceptionBusy.isNotEmpty()
     var pickerOpen by rememberSaveable(kind) { mutableStateOf(false) }
     var editingUser by remember { mutableStateOf<MemberSummaryDto?>(null) }
+    var editingShare by remember { mutableStateOf<Boolean?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
@@ -667,7 +682,7 @@ private fun PrivacyExceptionsSection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable {
+                    .clickable(enabled = !busy && rows != null) {
                         pickerOpen = true
                         viewModel.loadFriends()
                     }
@@ -688,7 +703,10 @@ private fun PrivacyExceptionsSection(
                 PrivacyExceptionRow(
                     row = row,
                     busy = viewModel.exceptionBusyKey(kind, row.user.uid) in state.exceptionBusy,
-                    onEdit = { editingUser = row.user },
+                    onEdit = {
+                        editingUser = row.user
+                        editingShare = row.share
+                    },
                     onRemove = { viewModel.setException(kind, row.user, null) },
                 )
             }
@@ -732,7 +750,7 @@ private fun PrivacyExceptionsSection(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { confirmClear = true }
+                        .clickable(enabled = !busy) { confirmClear = true }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -754,56 +772,85 @@ private fun PrivacyExceptionsSection(
                 }
             }
         }
+        if (saveFailed) {
+            Text(
+                text = stringResource(R.string.privacy_save_failed_retry),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+            )
+        }
     }
 
+    // 先声明选择器、再声明编辑弹窗：Compose 的 Dialog 按组合顺序叠放，
+    // 后组合的在最上层，保证「挑好友 → 选分享/隐藏」时编辑弹窗压在选择器上面。
+    if (pickerOpen) {
+        FriendPickerDialog(
+            state = state,
+            existing = rows.orEmpty().mapTo(HashSet()) { it.user.uid },
+            busy = busy,
+            saveFailed = saveFailed,
+            onRefresh = { viewModel.loadFriends() },
+            onPick = { user ->
+                editingUser = user
+                editingShare = null
+            },
+            onDismiss = { pickerOpen = false },
+        )
+    }
+
+    // 编辑弹窗：单选「始终分享 / 始终隐藏」，未选时不能保存（PWA 的 confirm handler）。
     editingUser?.let { user ->
         AlertDialog(
-            onDismissRequest = { editingUser = null },
+            onDismissRequest = {
+                editingUser = null
+                editingShare = null
+            },
             title = {
                 Text(
                     text = user.username?.takeIf { it.isNotBlank() } ?: user.uid.toString(),
                 )
             },
-            text = { Text(stringResource(R.string.privacy_exceptions_edit_hint)) },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    ExceptionChoiceRow(
+                        label = stringResource(R.string.privacy_exceptions_share),
+                        selected = editingShare == true,
+                        onClick = { editingShare = true },
+                    )
+                    ExceptionChoiceRow(
+                        label = stringResource(R.string.privacy_exceptions_hide),
+                        selected = editingShare == false,
+                        onClick = { editingShare = false },
+                    )
+                }
+            },
             confirmButton = {
                 TextButton(
+                    enabled = editingShare != null && !busy,
                     onClick = {
-                        viewModel.setException(kind, user, true)
+                        val share = editingShare ?: return@TextButton
+                        viewModel.setException(kind, user, share) {
+                            // 只有写入成功才收起选择器；失败时留在原地重试。
+                            pickerOpen = false
+                        }
                         editingUser = null
+                        editingShare = null
                     },
                 ) {
-                    Text(stringResource(R.string.privacy_exceptions_share))
+                    Text(stringResource(R.string.friend_verification_save))
                 }
             },
             dismissButton = {
-                Row {
-                    TextButton(
-                        onClick = {
-                            viewModel.setException(kind, user, false)
-                            editingUser = null
-                        },
-                    ) {
-                        Text(stringResource(R.string.privacy_exceptions_hide))
-                    }
-                    TextButton(onClick = { editingUser = null }) {
-                        Text(stringResource(R.string.settings_cancel))
-                    }
+                TextButton(
+                    onClick = {
+                        editingUser = null
+                        editingShare = null
+                    },
+                ) {
+                    Text(stringResource(R.string.settings_cancel))
                 }
             },
-        )
-    }
-
-    if (pickerOpen) {
-        FriendPickerDialog(
-            state = state,
-            existing = rows.orEmpty().mapTo(HashSet()) { it.user.uid },
-            busy = state.exceptionBusy.isNotEmpty(),
-            onRefresh = { viewModel.loadFriends() },
-            onPick = { user ->
-                pickerOpen = false
-                editingUser = user
-            },
-            onDismiss = { pickerOpen = false },
         )
     }
 
@@ -811,7 +858,6 @@ private fun PrivacyExceptionsSection(
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text(stringResource(R.string.privacy_exceptions_clear_title)) },
-            text = { Text(stringResource(R.string.privacy_exceptions_clear_message)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -820,7 +866,7 @@ private fun PrivacyExceptionsSection(
                     },
                 ) {
                     Text(
-                        text = stringResource(R.string.privacy_exceptions_clear),
+                        text = stringResource(R.string.settings_delete),
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -835,6 +881,25 @@ private fun PrivacyExceptionsSection(
 }
 
 @Composable
+private fun ExceptionChoiceRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+@Composable
 private fun PrivacyExceptionRow(
     row: PrivacyException,
     busy: Boolean,
@@ -845,7 +910,7 @@ private fun PrivacyExceptionRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = !busy, onClick = onEdit)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         UserAvatar(
@@ -872,12 +937,8 @@ private fun PrivacyExceptionRow(
         if (busy) {
             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
         } else {
-            IconButton(onClick = onRemove) {
-                Icon(
-                    Icons.Filled.RemoveCircleOutline,
-                    contentDescription = stringResource(R.string.privacy_exceptions_remove),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            TextButton(onClick = onRemove) {
+                Text(stringResource(R.string.privacy_exceptions_remove))
             }
         }
     }
@@ -889,6 +950,7 @@ private fun FriendPickerDialog(
     state: PrivacyUiState,
     existing: Set<Int>,
     busy: Boolean,
+    saveFailed: Boolean,
     onRefresh: () -> Unit,
     onPick: (MemberSummaryDto) -> Unit,
     onDismiss: () -> Unit,
@@ -904,7 +966,7 @@ private fun FriendPickerDialog(
         title = { Text(stringResource(R.string.privacy_exceptions_add)) },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                androidx.compose.material3.OutlinedTextField(
+                OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.fillMaxWidth(),
@@ -976,6 +1038,13 @@ private fun FriendPickerDialog(
                             }
                         }
                     }
+                }
+                if (saveFailed) {
+                    Text(
+                        text = stringResource(R.string.privacy_save_failed_retry),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
             }
         },

@@ -297,6 +297,7 @@
     <string name="settings_loading">加载中…</string>
     <string name="settings_back">返回</string>
     <string name="settings_cancel">取消</string>
+    <string name="settings_delete">删除</string>
     <string name="settings_create">创建</string>
     <string name="settings_create_pack">新建表情包</string>
     <string name="settings_pack_name">表情包名称</string>
@@ -716,8 +717,6 @@
     <string name="privacy_exceptions_friends_load_failed">好友列表加载失败</string>
     <string name="privacy_exceptions_clear">删除所有例外</string>
     <string name="privacy_exceptions_clear_title">删除所有例外？</string>
-    <string name="privacy_exceptions_clear_message">所有人都会重新跟随全局设置。</string>
-    <string name="privacy_exceptions_edit_hint">选择对这个好友的处理方式。</string>
 
     <!-- 阶段 3：通知分类、例外与单会话静音模式 -->
     <string name="notification_chat_section">聊天通知</string>

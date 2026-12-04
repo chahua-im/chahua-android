@@ -299,6 +299,7 @@
     <string name="settings_loading">Loading…</string>
     <string name="settings_back">Back</string>
     <string name="settings_cancel">Cancel</string>
+    <string name="settings_delete">Delete</string>
     <string name="settings_create">Create</string>
     <string name="settings_create_pack">New sticker pack</string>
     <string name="settings_pack_name">Pack name</string>
@@ -718,8 +719,6 @@
     <string name="privacy_exceptions_friends_load_failed">Couldn\'t load friends</string>
     <string name="privacy_exceptions_clear">Delete all exceptions</string>
     <string name="privacy_exceptions_clear_title">Delete all exceptions?</string>
-    <string name="privacy_exceptions_clear_message">Everyone will follow the global setting again.</string>
-    <string name="privacy_exceptions_edit_hint">Choose how this friend is treated.</string>
 
     <!-- Stage 3: notification categories, exceptions and per-chat mute modes -->
     <string name="notification_chat_section">Chat notifications</string>
