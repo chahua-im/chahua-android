@@ -277,16 +277,21 @@ class ChatActivity : ComponentActivity() {
         private const val EXTRA_MESSAGE_ID = "message_id"
         private const val EXTRA_ARCHIVED = "archived"
 
+        /** 直接展开置顶消息列表（`/chats/chat/{id}/pins` 深链用）。 */
+        private const val EXTRA_OPEN_PINS = "open_pins"
+
         fun createIntent(
             context: Context,
             chatId: String,
             title: String,
             messageId: String? = null,
+            openPins: Boolean = false,
         ): Intent =
             Intent(context, ChatActivity::class.java)
                 .putExtra(EXTRA_CHAT_ID, chatId)
                 .putExtra(EXTRA_TITLE, title)
                 .putExtra(EXTRA_MESSAGE_ID, messageId)
+                .putExtra(EXTRA_OPEN_PINS, openPins)
 
         fun createThreadIntent(
             context: Context,
@@ -296,6 +301,7 @@ class ChatActivity : ComponentActivity() {
             replyCount: Long,
             messageId: String? = null,
             archived: Boolean = false,
+            openPins: Boolean = false,
         ): Intent = Intent(context, ChatActivity::class.java)
             .putExtra(EXTRA_CHAT_ID, chatId)
             .putExtra(EXTRA_TITLE, title)
@@ -303,6 +309,7 @@ class ChatActivity : ComponentActivity() {
             .putExtra(EXTRA_REPLY_COUNT, replyCount)
             .putExtra(EXTRA_MESSAGE_ID, messageId)
             .putExtra(EXTRA_ARCHIVED, archived)
+            .putExtra(EXTRA_OPEN_PINS, openPins)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -317,6 +324,7 @@ class ChatActivity : ComponentActivity() {
         val replyCount = intent.getLongExtra(EXTRA_REPLY_COUNT, 0L)
         val messageId = intent.getStringExtra(EXTRA_MESSAGE_ID)
         val archived = intent.getBooleanExtra(EXTRA_ARCHIVED, false)
+        val openPins = intent.getBooleanExtra(EXTRA_OPEN_PINS, false)
         viewModel.init(chatId, title, threadId, replyCount, messageId)
 
         // 嵌入到右栏时隐藏返回按钮，右栏独占屏幕；手机/窄屏仍显示返回键。
@@ -329,6 +337,7 @@ class ChatActivity : ComponentActivity() {
                     stickersViewModel = stickersViewModel,
                     chatId = chatId,
                     threadId = threadId,
+                    openPinsInitially = openPins,
                     onBack = if (embedded) null else ({ finishToHome() }),
                     onOpenGroupInfo = { groupInfoLauncher.launch(GroupInfoActivity.createIntent(this, chatId)) },
                     threadArchived = archived,
@@ -382,6 +391,8 @@ internal fun ChatScreen(
     stickersViewModel: net.paigu.chahua.ui.main.StickersViewModel,
     chatId: String,
     threadId: String? = null,
+    /** 深链直达：进入后立刻展开置顶列表（`/chats/chat/{id}[/thread/{root}]/pins`）。 */
+    openPinsInitially: Boolean = false,
     onBack: (() -> Unit)?,
     onOpenGroupInfo: () -> Unit = {},
     onOpenThread: (String) -> Unit = {},
@@ -492,7 +503,7 @@ internal fun ChatScreen(
     var reactionDetailsMessage by remember { mutableStateOf<MessageDto?>(null) }
     var emojiPickerMessage by remember { mutableStateOf<MessageDto?>(null) }
     var stickerPreviewId by remember { mutableStateOf<String?>(null) }
-    var showPinList by remember { mutableStateOf(false) }
+    var showPinList by remember { mutableStateOf(openPinsInitially) }
     var drafts by remember { mutableStateOf<List<DraftAttachment>>(emptyList()) }
     // 有未发送的附件或正在编辑消息时，返回先确认再丢弃；纯文字草稿会自动保存，不打断。
     var showDiscardConfirm by remember { mutableStateOf(false) }

@@ -71,6 +71,9 @@ class ForwardedRecordsActivity : ComponentActivity() {
         private const val EXTRA_MESSAGE_ID = "message_id"
         private const val EXTRA_BUNDLE_ID = "bundle_id"
 
+        /** 来源是一条收藏消息（`/chats/saved/{savedId}/forwarded`）。 */
+        private const val EXTRA_SAVED_MESSAGE_ID = "saved_message_id"
+
         fun createIntent(
             context: Context,
             chatId: String,
@@ -80,25 +83,35 @@ class ForwardedRecordsActivity : ComponentActivity() {
             .putExtra(EXTRA_CHAT_ID, chatId)
             .putExtra(EXTRA_MESSAGE_ID, messageId)
             .putExtra(EXTRA_BUNDLE_ID, bundleId)
+
+        /** 收藏消息的转发记录：后端走 `/saved-messages/...`，没有 chat 上下文。 */
+        fun createSavedIntent(
+            context: Context,
+            savedMessageId: String,
+            bundleId: String? = null,
+        ): Intent = Intent(context, ForwardedRecordsActivity::class.java)
+            .putExtra(EXTRA_SAVED_MESSAGE_ID, savedMessageId)
+            .putExtra(EXTRA_BUNDLE_ID, bundleId)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val chatId = intent.getStringExtra(EXTRA_CHAT_ID) ?: run {
-            finish()
-            return
-        }
-        val messageId = intent.getStringExtra(EXTRA_MESSAGE_ID) ?: run {
-            finish()
-            return
-        }
+        val savedMessageId = intent.getStringExtra(EXTRA_SAVED_MESSAGE_ID)
+        val chatId = intent.getStringExtra(EXTRA_CHAT_ID)
+        val messageId = intent.getStringExtra(EXTRA_MESSAGE_ID)
         val bundleId = intent.getStringExtra(EXTRA_BUNDLE_ID)
+        // 两种来源至少要凑齐一组，否则没有任何可展示的内容。
+        if (savedMessageId.isNullOrBlank() && (chatId.isNullOrBlank() || messageId.isNullOrBlank())) {
+            finish()
+            return
+        }
         setContent {
             ChahuaTheme {
                 ForwardedRecordsScreen(
                     chatId = chatId,
                     messageId = messageId,
+                    savedMessageId = savedMessageId,
                     bundleId = bundleId,
                     onBack = { finish() },
                 )
@@ -110,24 +123,34 @@ class ForwardedRecordsActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ForwardedRecordsScreen(
-    chatId: String,
-    messageId: String,
+    chatId: String?,
+    messageId: String?,
+    savedMessageId: String?,
     bundleId: String?,
     onBack: () -> Unit,
 ) {
-    var records by remember(messageId, bundleId) { mutableStateOf<List<ForwardedMessageDto>>(emptyList()) }
-    var total by remember(messageId, bundleId) { mutableStateOf(0) }
-    var loading by remember(messageId, bundleId) { mutableStateOf(true) }
-    var failed by remember(messageId, bundleId) { mutableStateOf(false) }
+    val sourceKey = savedMessageId ?: "${chatId.orEmpty()}|${messageId.orEmpty()}"
+    var records by remember(sourceKey, bundleId) { mutableStateOf<List<ForwardedMessageDto>>(emptyList()) }
+    var total by remember(sourceKey, bundleId) { mutableStateOf(0) }
+    var loading by remember(sourceKey, bundleId) { mutableStateOf(true) }
+    var failed by remember(sourceKey, bundleId) { mutableStateOf(false) }
 
-    LaunchedEffect(messageId, bundleId) {
+    LaunchedEffect(sourceKey, bundleId) {
         loading = true
         failed = false
         runCatching {
-            if (bundleId.isNullOrBlank()) {
-                AppGraph.api.forwardedMessages(chatId, messageId)
-            } else {
-                AppGraph.api.forwardedBundleMessages(chatId, messageId, bundleId)
+            when {
+                !savedMessageId.isNullOrBlank() && bundleId.isNullOrBlank() ->
+                    AppGraph.api.savedForwardedMessages(savedMessageId)
+
+                !savedMessageId.isNullOrBlank() ->
+                    AppGraph.api.savedForwardedBundleMessages(savedMessageId, bundleId!!)
+
+                bundleId.isNullOrBlank() ->
+                    AppGraph.api.forwardedMessages(chatId!!, messageId!!)
+
+                else ->
+                    AppGraph.api.forwardedBundleMessages(chatId!!, messageId!!, bundleId)
             }
         }
             .onSuccess {

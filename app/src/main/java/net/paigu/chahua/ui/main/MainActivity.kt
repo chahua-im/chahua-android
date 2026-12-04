@@ -12,6 +12,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.graphics.Insets
+import androidx.core.os.bundleOf
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.compose.runtime.getValue
@@ -19,6 +20,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
+import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.window.embedding.SplitController
@@ -82,6 +84,13 @@ class MainActivity : FragmentActivity() {
         if (savedInstanceState != null) {
             selectedTab = savedInstanceState.getInt(KEY_SELECTED_TAB, 0)
         }
+        // 深链直达设置子页（例如 /chats/saved → 收藏消息）：切到设置 tab 并指定初始页。
+        // 只认首次创建，旋转重建时沿用已保存的 Fragment 状态。
+        val initialSettingsPage = intent?.getStringExtra(EXTRA_SETTINGS_PAGE)
+            ?.takeIf { it.isNotBlank() && savedInstanceState == null }
+        if (initialSettingsPage != null) {
+            selectedTab = 1
+        }
 
         findViewById<ComposeView>(R.id.main_bottom_bar).setContent {
             ChahuaTheme {
@@ -118,7 +127,7 @@ class MainActivity : FragmentActivity() {
         // 容器来自 XML，Activity 恢复时 FragmentManager 会自动还原 Fragment；
         // 首次启动才手动提交初始 Fragment（不做转场动画，主界面直接出现）。
         if (savedInstanceState == null) {
-            showFragment(selectedTab, animate = false)
+            showFragment(selectedTab, animate = false, initialPage = initialSettingsPage)
         }
         updateBottomBarVisibility()
 
@@ -174,8 +183,16 @@ class MainActivity : FragmentActivity() {
         updateBottomBarVisibility()
     }
 
-    private fun showFragment(tab: Int, animate: Boolean = true) {
-        val fragment = if (tab == 0) ChatFragment() else SettingsFragment()
+    private fun showFragment(tab: Int, animate: Boolean = true, initialPage: String? = null) {
+        val fragment: Fragment = if (tab == 0) {
+            ChatFragment()
+        } else {
+            SettingsFragment().apply {
+                if (initialPage != null) {
+                    arguments = bundleOf(SettingsFragment.ARG_INITIAL_PAGE to initialPage)
+                }
+            }
+        }
         supportFragmentManager
             .beginTransaction()
             .apply {
@@ -258,5 +275,12 @@ class MainActivity : FragmentActivity() {
 
     companion object {
         private const val KEY_SELECTED_TAB = "selected_tab"
+
+        /**
+         * 深链直达设置子页：值是 `SettingsPage.name`（例如 `SAVED_MESSAGES`）。
+         *
+         * 目前由 `/chats/saved` 使用：Splash 解析到收藏消息后带着它拉起主界面。
+         */
+        const val EXTRA_SETTINGS_PAGE = "settings_page"
     }
 }

@@ -152,6 +152,12 @@ import java.util.Locale
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 class SettingsFragment : Fragment() {
+
+    companion object {
+        /** 由 MainActivity 传入的初始页名（`SettingsPage.name`），用于深链直达。 */
+        const val ARG_INITIAL_PAGE = "initial_page"
+    }
+
     private val viewModel: SettingsViewModel by viewModels()
     private val stickersViewModel: StickersViewModel by viewModels()
     private val savedMessagesViewModel: SavedMessagesViewModel by viewModels()
@@ -170,6 +176,10 @@ class SettingsFragment : Fragment() {
             SplitController.getInstance(requireContext()).splitSupportStatus ==
                 SplitController.SplitSupportStatus.SPLIT_AVAILABLE
         val host = activity as? MainActivity
+        // 深链直达时由 MainActivity 通过 arguments 指定初始页；未知页名回落主页。
+        val initialPage = arguments?.getString(ARG_INITIAL_PAGE)
+            ?.let { name -> runCatching { SettingsPage.valueOf(name) }.getOrNull() }
+            ?: SettingsPage.HOME
 
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -199,6 +209,7 @@ class SettingsFragment : Fragment() {
                                 // 回到主界面，旧账号仍留在本机账号列表里。
                                 startActivity(Intent(requireContext(), AuthActivity::class.java))
                             },
+                            initialPage = initialPage,
                         )
                     }
                     if (wideFallback) {
@@ -222,7 +233,7 @@ class SettingsFragment : Fragment() {
     }
 }
 
-private enum class SettingsPage(val titleRes: Int) {
+internal enum class SettingsPage(val titleRes: Int) {
     HOME(R.string.tab_settings),
     GENERAL(R.string.settings_general),
     CHAT(R.string.settings_chat),
@@ -258,6 +269,8 @@ private fun SettingsScreen(
     logViewerViewModel: LogViewerViewModel,
     onLoggedOut: () -> Unit,
     onAddAccount: () -> Unit,
+    /** 深链直达：进入设置页时直接落到这一页（`/chats/saved` → 收藏消息）。 */
+    initialPage: SettingsPage = SettingsPage.HOME,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val sessionState by viewModel.sessionState.collectAsState(initial = SessionManager.SessionState())
@@ -266,7 +279,7 @@ private fun SettingsScreen(
     val updateState by viewModel.updateState.collectAsState()
     val context = LocalContext.current
 
-    var pageName by rememberSaveable { mutableStateOf(SettingsPage.HOME.name) }
+    var pageName by rememberSaveable { mutableStateOf(initialPage.name) }
     var selectedPackId by rememberSaveable { mutableStateOf<String?>(null) }
     var notificationCategory by rememberSaveable { mutableStateOf(NotificationCategory.GROUP) }
     // 账号切换底部弹窗的显隐（点设置主页的账号卡片打开）。

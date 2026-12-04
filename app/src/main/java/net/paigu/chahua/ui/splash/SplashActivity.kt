@@ -42,8 +42,10 @@ import net.paigu.chahua.data.AppLog
 import net.paigu.chahua.data.SessionManager
 import net.paigu.chahua.ui.auth.AuthActivity
 import net.paigu.chahua.ui.chat.ChatActivity
+import net.paigu.chahua.ui.chat.ForwardedRecordsActivity
 import net.paigu.chahua.ui.invite.InviteRedeemActivity
 import net.paigu.chahua.ui.main.MainActivity
+import net.paigu.chahua.ui.main.SettingsPage
 import net.paigu.chahua.ui.share.DeepLinkTarget
 import net.paigu.chahua.ui.share.DeepLinks
 import net.paigu.chahua.ui.theme.ChahuaTheme
@@ -94,6 +96,19 @@ class SplashActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * 冷启动之后又来一条链接：系统会把 intent 投递给仍在栈里的 SplashActivity
+     * （`am start` 会提示 "intent has been delivered to currently running top-most instance"），
+     * 不实现这个方法时点击链接会毫无反应——App 已经在聊天页 / 转发记录页时尤其明显。
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val link = intent.takeIf { it.action == Intent.ACTION_VIEW }?.data?.toString() ?: return
+        pendingLink = link
+        lifecycleScope.launch { navigateToNext() }
+    }
+
     private suspend fun navigateToNext() {
         StartupState.splashPlayed = true
         // 链接只消费一次：登录链接成功后会改写登录态，旋转 / 重建时不能重复执行。
@@ -122,6 +137,26 @@ class SplashActivity : ComponentActivity() {
 
                 is DeepLinkTarget.Invite -> {
                     openInvite(deepLink.code)
+                    return
+                }
+
+                is DeepLinkTarget.Pins -> {
+                    openPins(deepLink)
+                    return
+                }
+
+                is DeepLinkTarget.Forwarded -> {
+                    openForwarded(deepLink)
+                    return
+                }
+
+                is DeepLinkTarget.SavedForwarded -> {
+                    openSavedForwarded(deepLink)
+                    return
+                }
+
+                is DeepLinkTarget.SavedMessages -> {
+                    openSavedMessages()
                     return
                 }
 
@@ -205,6 +240,69 @@ class SplashActivity : ComponentActivity() {
         }
         startWithoutTransition(
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        finish()
+    }
+
+    /** 打开会话 / 话题，并立刻展开置顶消息列表（`/chats/chat/{id}[/thread/{root}]/pins`）。 */
+    private fun openPins(target: DeepLinkTarget.Pins) {
+        val chatId = target.chatId
+        val threadRootId = target.threadRootId
+        // 标题此时未知，用 chatId 兜底，进页面后再由页面补全（与会话深链一致）。
+        val intent = if (threadRootId != null) {
+            ChatActivity.createThreadIntent(
+                context = this,
+                chatId = chatId,
+                title = chatId,
+                threadRootId = threadRootId,
+                replyCount = 0L,
+                openPins = true,
+            )
+        } else {
+            ChatActivity.createIntent(
+                context = this,
+                chatId = chatId,
+                title = chatId,
+                openPins = true,
+            )
+        }
+        startWithoutTransition(
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        finish()
+    }
+
+    /** 打开某条会话消息展开后的转发记录。 */
+    private fun openForwarded(target: DeepLinkTarget.Forwarded) {
+        startWithoutTransition(
+            ForwardedRecordsActivity.createIntent(
+                context = this,
+                chatId = target.chatId,
+                messageId = target.messageId,
+                bundleId = target.bundleId,
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        finish()
+    }
+
+    /** 打开某条收藏消息展开后的转发记录（来源不是会话）。 */
+    private fun openSavedForwarded(target: DeepLinkTarget.SavedForwarded) {
+        startWithoutTransition(
+            ForwardedRecordsActivity.createSavedIntent(
+                context = this,
+                savedMessageId = target.savedMessageId,
+                bundleId = target.bundleId,
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        finish()
+    }
+
+    /** 打开主界面里的收藏消息页：设置 tab + 指定初始页。 */
+    private fun openSavedMessages() {
+        startWithoutTransition(
+            Intent(this, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_SETTINGS_PAGE, SettingsPage.SAVED_MESSAGES.name)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
         )
         finish()
     }
