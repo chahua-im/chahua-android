@@ -541,11 +541,19 @@ internal fun ChatScreen(
         }
     }
 
-    /** 滚动到指定消息（按当前时间线换算 LazyColumn 的反向下标）。 */
+    /**
+     * 滚动到指定消息（按当前时间线换算 LazyColumn 的反向下标）。
+     *
+     * 目标可能在折叠区里：先展开、等一帧重新测量行高，再滚过去。
+     */
     fun scrollToMessage(messageId: String) {
-        val index = messages.indexOfFirst { it is ChatItem.Server && it.message.id == messageId }
-        if (index >= 0) {
-            scope.launch { listState.animateScrollToItem(messages.lastIndex - index) }
+        expandedTextIds = expandedTextIds + messageId
+        scope.launch {
+            withFrameNanos { }
+            val index = messages.indexOfFirst { it is ChatItem.Server && it.message.id == messageId }
+            if (index >= 0) {
+                listState.animateScrollToItem(messages.lastIndex - index)
+            }
         }
     }
     var restoreScrollKey by remember { mutableStateOf<String?>(null) }
@@ -866,6 +874,9 @@ internal fun ChatScreen(
             it is ChatItem.Server && it.message.id == target
         }
         if (index >= 0) {
+            // 跳转目标可能在折叠区里：先展开，等这一帧重新测量完再定位。
+            expandedTextIds = expandedTextIds + target
+            withFrameNanos { }
             listState.scrollToItem(messages.lastIndex - index)
             viewModel.clearScrollTarget()
         }
