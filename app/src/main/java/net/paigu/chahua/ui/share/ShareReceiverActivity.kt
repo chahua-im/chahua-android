@@ -54,7 +54,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import net.paigu.chahua.R
 import net.paigu.chahua.core.AppGraph
 import net.paigu.chahua.data.AppLocale
@@ -62,6 +65,7 @@ import net.paigu.chahua.data.models.ChatDto
 import net.paigu.chahua.data.models.UploadUrlRequest
 import net.paigu.chahua.data.models.displayName
 import net.paigu.chahua.ui.common.UserAvatar
+import net.paigu.chahua.ui.main.formatBytes
 import net.paigu.chahua.ui.theme.ChahuaTheme
 import java.util.UUID
 
@@ -84,6 +88,9 @@ class ShareReceiverActivity : ComponentActivity() {
     /** 是否正在发送（发送中禁用列表，避免重复投递）。 */
     private var sending by mutableStateOf(false)
 
+    /** 附件在卡片上的描述行（文件名 · 体积）；在 IO 上算好后回填，避免 composition 里查 provider。 */
+    private var attachmentLabels by mutableStateOf<List<String>>(emptyList())
+
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLocale.wrap(newBase, AppGraph.settings.snapshot().language))
     }
@@ -97,12 +104,21 @@ class ShareReceiverActivity : ComponentActivity() {
                 val chats by AppGraph.store.chats.collectAsState()
                 ShareTargetScreen(
                     payload = payload,
+                    attachmentLabels = attachmentLabels,
                     chats = chats,
                     sending = sending,
                     onPick = ::sendTo,
                     onCancel = { finish() },
                 )
             }
+        }
+        lifecycleScope.launch {
+            // 只读一次：provider 的 cursor 可能很慢，超时就先不显示明细，卡片仍然可用。
+            attachmentLabels = withTimeoutOrNull(3_000) {
+                withContext(Dispatchers.IO) {
+                    payload.uris.take(MAX_ATTACHMENT_LABELS).map { describeAttachment(this@ShareReceiverActivity, it) }
+                }
+            }.orEmpty()
         }
         lifecycleScope.launch { guardState() }
     }
@@ -187,74 +203,169 @@ class ShareReceiverActivity : ComponentActivity() {
 
     private data class Uploaded(val attachmentId: String, val isMedia: Boolean)
 
-    /** 单个附件：申请预签名地址 → 上传 → 返回 attachmentId。 */
+    /**
+     * 单个附件：申请预签名地址 → 上传 → 返回 attachmentId。
+     *
+     * 三条路径按文件形态分流，避免把大文件读进内存、也避免给服务端一个 0 字节的 size：
+     * - 图片 / 小文件：一次读进内存，顺便拿像素尺寸（图片消息要靠宽高排版）；
+     * - 视频、超过 [ShareIntents.MAX_BUFFER_BYTES] 的文件、以及**大小未知**的文件
+     *   （部分文件管理器 / 网盘 provider 不暴露 `OpenableColumns.SIZE`）：先落到缓存目录，
+     *   拿到准确字节数后再流式上传，成功后删掉临时文件；
+     * - 打不开或 0 字节：直接报「读不到文件 / 空文件」，而不是传一个空附件上去。
+     */
     private suspend fun upload(uri: Uri): Uploaded {
         val resolver = contentResolver
-        val mime = resolver.getType(uri) ?: "application/octet-stream"
+        val declaredName = queryDisplayName(uri)
+        val mime = resolveMimeType(uri, declaredName)
+        val fileName = declaredName ?: defaultFileName(mime)
         val isImage = mime.startsWith("image/")
         val isVideo = mime.startsWith("video/")
-        var size = querySize(uri) ?: 0L
-        val fileName = queryDisplayName(uri) ?: defaultFileName(mime)
+        val declaredSize = querySize(uri)
 
-        // 图片和普通文件一般不大：一次性读进内存，顺便拿到准确大小和像素尺寸（图片消息
-        // 要靠宽高排版）；视频可能几百 MB，一律流式上传，避免 OOM。
-        val bytes = if (!isVideo && (size <= 0L || size <= ShareIntents.MAX_BUFFER_BYTES)) {
-            resolver.openInputStream(uri)?.use { it.readBytes() }
+        val bufferable =
+            !isVideo && declaredSize != null && declaredSize in 1..ShareIntents.MAX_BUFFER_BYTES
+        val bytes = if (bufferable) {
+            runCatching {
+                resolver.openInputStream(uri)?.use { it.readBytes() }
+            }.getOrNull()?.takeIf { it.isNotEmpty() }
         } else {
             null
         }
-        if (bytes != null) size = bytes.size.toLong()
-        val bounds = if (isImage && bytes != null) imageBounds(bytes) else null
 
-        val ticket = AppGraph.api.uploadUrl(
-            UploadUrlRequest(
-                filename = fileName,
-                contentType = mime,
-                size = size,
-                width = bounds?.first,
-                height = bounds?.second,
-            ),
-        )
-        if (bytes != null) {
-            AppGraph.api.uploadFile(ticket.uploadUrl, ticket.uploadHeaders, bytes, mime)
-        } else {
-            AppGraph.api.uploadStream(
-                uploadUrl = ticket.uploadUrl,
-                headers = ticket.uploadHeaders,
-                content = {
-                    resolver.openInputStream(uri)
-                        ?: throw IllegalStateException(getString(R.string.share_read_failed))
-                },
-                contentType = mime,
-                contentLength = size.takeIf { it > 0L },
+        var staged: java.io.File? = null
+        try {
+            val size: Long
+            val bounds: Pair<Int, Int>?
+            if (bytes != null) {
+                size = bytes.size.toLong()
+                bounds = if (isImage) imageBounds(bytes) else null
+            } else {
+                val placeholder = java.io.File(
+                    cacheDir,
+                    "share-${System.currentTimeMillis()}-${fileName.toSafeFileName()}",
+                )
+                val copied = runCatching {
+                    resolver.openInputStream(uri)?.use { input ->
+                        placeholder.outputStream().use { output -> input.copyTo(output) }
+                    } ?: throw IllegalStateException(getString(R.string.share_read_failed))
+                }
+                if (copied.isFailure) {
+                    placeholder.delete()
+                    throw copied.exceptionOrNull() ?: IllegalStateException(getString(R.string.share_read_failed))
+                }
+                if (placeholder.length() <= 0L) {
+                    placeholder.delete()
+                    throw IllegalStateException(getString(R.string.share_file_empty))
+                }
+                staged = placeholder
+                size = placeholder.length()
+                bounds = if (isImage) imageBounds(placeholder) else null
+            }
+
+            val ticket = AppGraph.api.uploadUrl(
+                UploadUrlRequest(
+                    filename = fileName,
+                    contentType = mime,
+                    size = size,
+                    width = bounds?.first,
+                    height = bounds?.second,
+                ),
             )
+            if (bytes != null) {
+                AppGraph.api.uploadFile(ticket.uploadUrl, ticket.uploadHeaders, bytes, mime)
+            } else {
+                val source = staged!!.let { it }
+                AppGraph.api.uploadStream(
+                    uploadUrl = ticket.uploadUrl,
+                    headers = ticket.uploadHeaders,
+                    content = { source.inputStream() },
+                    contentType = mime,
+                    contentLength = size,
+                )
+            }
+            return Uploaded(attachmentId = ticket.attachmentId, isMedia = isImage || isVideo)
+        } finally {
+            staged?.delete()
         }
-        return Uploaded(attachmentId = ticket.attachmentId, isMedia = isImage || isVideo)
     }
 
-    private fun queryDisplayName(uri: Uri): String? = runCatching {
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { cursor ->
-                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
-            }
-    }.getOrNull()?.takeIf { it.isNotBlank() }
+    /**
+     * 分享方给的 MIME 经常是 null 或 `application/octet-stream`（文件管理器很常见），
+     * 这种情况按文件名后缀兜底，否则会话里会显示成"未知文件"且无法正确预览。
+     */
+    private fun resolveMimeType(uri: Uri, name: String?): String {
+        val fromResolver = runCatching { contentResolver.getType(uri) }.getOrNull()
+        if (!fromResolver.isNullOrBlank() && fromResolver != "application/octet-stream") {
+            return fromResolver
+        }
+        val extension = name
+            ?.substringAfterLast('.', "")
+            ?.takeIf { it.isNotBlank() }
+            ?.lowercase()
+        val fromName = extension?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+        return fromName ?: fromResolver ?: "application/octet-stream"
+    }
 
-    private fun querySize(uri: Uri): Long? = runCatching {
-        contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
-            ?.use { cursor ->
-                val index = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (index >= 0 && cursor.moveToFirst() && !cursor.isNull(index)) {
-                    cursor.getLong(index)
-                } else {
-                    null
+    /** 缓存目录里的临时文件名只保留安全字符，避免 provider 给的名字带路径分隔符。 */
+    private fun String.toSafeFileName(): String {
+        val cleaned = replace(Regex("[^A-Za-z0-9._-]"), "_").trim('.', '_')
+        return cleaned.take(64).ifEmpty { "attachment" }
+    }
+
+    /**
+     * 读一列元数据，按候选列名依次尝试。
+     *
+     * 各家 provider 的列名不一致：DocumentsProvider 用 `OpenableColumns`（`display_name` / `size`），
+     * MediaStore 只认 `_display_name` / `_size`，传错列名会直接抛 IllegalArgumentException。
+     * 之前只用 `size` 查，MediaStore 一律失败 → 所有文件都被当成"大小未知"整个读进内存，
+     * 大文件直接 OOM；这里逐个列名兜底。
+     */
+    private fun queryLongColumn(uri: Uri, vararg columns: String): Long? =
+        columns.firstNotNullOfOrNull { column ->
+            runCatching {
+                contentResolver.query(uri, arrayOf(column), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst() && cursor.columnCount > 0 && !cursor.isNull(0)) {
+                        cursor.getLong(0)
+                    } else {
+                        null
+                    }
                 }
-            }
-    }.getOrNull()?.takeIf { it > 0L }
+            }.getOrNull()
+        }
+
+    private fun queryStringColumn(uri: Uri, vararg columns: String): String? =
+        columns.firstNotNullOfOrNull { column ->
+            runCatching {
+                contentResolver.query(uri, arrayOf(column), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst() && cursor.columnCount > 0 && !cursor.isNull(0)) {
+                        cursor.getString(0)
+                    } else {
+                        null
+                    }
+                }
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+        }
+
+    private fun queryDisplayName(uri: Uri): String? =
+        queryStringColumn(uri, OpenableColumns.DISPLAY_NAME, "_display_name")
+
+    private fun querySize(uri: Uri): Long? =
+        queryLongColumn(uri, OpenableColumns.SIZE, "_size")?.takeIf { it > 0L }
 
     private fun imageBounds(bytes: ByteArray): Pair<Int, Int>? = runCatching {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        if (options.outWidth > 0 && options.outHeight > 0) {
+            options.outWidth to options.outHeight
+        } else {
+            null
+        }
+    }.getOrNull()
+
+    /** 大图走临时文件时用文件解一次宽高，避免为了拿尺寸再读一遍内存。 */
+    private fun imageBounds(file: java.io.File): Pair<Int, Int>? = runCatching {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, options)
         if (options.outWidth > 0 && options.outHeight > 0) {
             options.outWidth to options.outHeight
         } else {
@@ -279,6 +390,7 @@ class ShareReceiverActivity : ComponentActivity() {
 @Composable
 private fun ShareTargetScreen(
     payload: SharedPayload,
+    attachmentLabels: List<String>,
     chats: List<ChatDto>,
     sending: Boolean,
     onPick: (ChatDto) -> Unit,
@@ -324,7 +436,11 @@ private fun ShareTargetScreen(
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             Column(modifier = Modifier.fillMaxSize()) {
-                SharePayloadCard(payload = payload, modifier = Modifier.padding(16.dp))
+                SharePayloadCard(
+                    payload = payload,
+                    labels = attachmentLabels,
+                    modifier = Modifier.padding(16.dp),
+                )
                 TextField(
                     value = query,
                     onValueChange = { query = it },
@@ -386,7 +502,11 @@ private fun ShareTargetScreen(
 }
 
 @Composable
-private fun SharePayloadCard(payload: SharedPayload, modifier: Modifier = Modifier) {
+private fun SharePayloadCard(
+    payload: SharedPayload,
+    labels: List<String>,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     Card(modifier = modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp)) {
@@ -408,6 +528,17 @@ private fun SharePayloadCard(payload: SharedPayload, modifier: Modifier = Modifi
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                // 文件名与体积由 Activity 在 IO 上查好；这里只负责展示，最多列三条。
+                labels.forEach { label ->
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
             }
         }
     }
@@ -437,3 +568,44 @@ private fun ShareChatRow(chat: ChatDto, enabled: Boolean, onClick: () -> Unit) {
         )
     }
 }
+
+/** 分享卡片上最多列几个附件名，剩下的用「N 个附件」概括。 */
+private const val MAX_ATTACHMENT_LABELS = 3
+
+/**
+ * 一行附件描述：`文件名 · 体积`。
+ *
+ * 文件管理器 / 网盘分享过来的名字经常只有 URI 末段，provider 也可能不给 SIZE，
+ * 两种情况都退化成能看懂的文案，绝不让卡片显示成空白。
+ */
+private fun describeAttachment(context: Context, uri: Uri): String {
+    val resolver = context.contentResolver
+    val name = listOf(OpenableColumns.DISPLAY_NAME, "_display_name").firstNotNullOfOrNull { column ->
+        runCatching {
+            resolver.query(uri, arrayOf(column), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst() && cursor.columnCount > 0 && !cursor.isNull(0)) {
+                    cursor.getString(0)
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+    val size = listOf(OpenableColumns.SIZE, "_size").firstNotNullOfOrNull { column ->
+        runCatching {
+            resolver.query(uri, arrayOf(column), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst() && cursor.columnCount > 0 && !cursor.isNull(0)) {
+                    cursor.getLong(0)
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+    }?.takeIf { it > 0L }
+
+    val label = name
+        ?: uri.lastPathSegment?.takeIf { it.isNotBlank() }
+        ?: uri.toString()
+    return if (size != null) "$label · ${formatBytes(size)}" else label
+}
+

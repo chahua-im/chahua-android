@@ -21,4 +21,5 @@
     <string name="share_no_content">没有可分享的内容</string>
     <string name="share_read_failed">无法读取分享的文件</string>
     <string name="share_cancel">取消</string>
+    <string name="share_file_empty">文件是空的，没有内容可分享</string>
 </resources>
