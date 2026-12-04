@@ -41,11 +41,22 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <!-- App Links 的宿主：`activity-alias` 指向 SplashActivity，路由逻辑完全复用。
+             单独拆一个别名组件是为了让设置里的「允许浏览器打开茶话链接」开关可以只禁用这组
+             过滤器——Android 只能按组件禁用 intent-filter，过滤器挂在 SplashActivity 上就
+             只能连启动器一起关掉。禁用后系统解析不到本 App，浏览器点链接直接打开网页。 -->
+        <activity-alias
+            android:name=".ui.splash.DeepLinkEntry"
+            android:targetActivity=".ui.splash.SplashActivity"
+            android:exported="true"
+            android:label="@string/app_name">
             <!-- App Links：站内链接直接进 App（页面域 chahua.app，需部署
                  https://chahua.app/.well-known/assetlinks.json 才能免去选择浏览器）。
-                 覆盖消息永久链接 /m/、Web 端会话深链 /chats/chat/ 与登录落地页 /landing。
-                 邀请链接 /chats/join/ 由 InviteRedeemActivity 单独声明，避免同一路径
-                 被两个 Activity 抢答（会出现二选一弹窗）。 -->
+                 覆盖消息永久链接 /m/、Web 端会话深链 /chats/chat/、收藏 /chats/saved
+                 与登录落地页 /landing。邀请链接 /chats/join/ 由 InviteRedeemActivity
+                 单独声明，避免同一路径被两个组件抢答（会出现二选一弹窗）。 -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -78,7 +89,7 @@
                     android:scheme="chahua"
                     android:host="landing" />
             </intent-filter>
-        </activity>
+        </activity-alias>
 
         <activity
             android:name=".ui.auth.AuthActivity"
