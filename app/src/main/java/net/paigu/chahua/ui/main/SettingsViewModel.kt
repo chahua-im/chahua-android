@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 import net.paigu.chahua.core.AppGraph
 import net.paigu.chahua.core.BatteryOptimization
 import net.paigu.chahua.R
+import net.paigu.chahua.data.LinkOpenModeOption
 import net.paigu.chahua.data.SessionManager
 import net.paigu.chahua.data.UpdateChecker
 import net.paigu.chahua.data.VideoCache
@@ -355,6 +356,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setCompressImages(enabled: Boolean) {
         viewModelScope.launch { AppGraph.settings.setCompressImages(enabled) }
+    }
+
+    fun setLinkOpenMode(mode: LinkOpenModeOption) {
+        viewModelScope.launch { AppGraph.settings.setLinkOpenMode(mode.key) }
+    }
+
+    fun setAppLinksEnabled(enabled: Boolean) {
+        viewModelScope.launch { AppGraph.settings.setAppLinksEnabled(enabled) }
     }
 
     fun setPinnedReactions(reactions: List<String>) {

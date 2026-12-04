@@ -167,6 +167,14 @@
     <string name="settings_video_precache_desc">After a video message stays on screen for about 1.3s, caching starts automatically and later playback uses the cache. Turn off to save data.</string>
     <string name="settings_video_precache_metered">Auto-cache on mobile data</string>
     <string name="settings_video_precache_metered_desc">Also pre-cache videos automatically when on a metered network. Turn off to pre-cache on Wi-Fi only. Manual downloads are unaffected.</string>
+    <!-- 链接打开方式与 App Links 开关 -->
+    <string name="settings_link_open">Link opening</string>
+    <string name="settings_link_open_browser">System browser</string>
+    <string name="settings_link_open_custom_tabs">Browser tab (Custom Tabs)</string>
+    <string name="settings_app_links">Open Chahua links from browsers</string>
+    <string name="settings_app_links_desc">When off, chahua.app links open as web pages instead of launching this app.</string>
+    <string name="settings_app_links_system">System link handling</string>
+    <string name="settings_app_links_system_desc">Review or reset how Android opens links for this app</string>
     <string name="settings_tap_title_scroll_top_desc">Tap the chat title bar to quickly scroll to the top of the loaded messages.</string>
     <string name="settings_cache_total">Storage used</string>
     <string name="settings_cache_images">Image cache</string>
