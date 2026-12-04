@@ -77,7 +77,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -176,7 +175,6 @@ internal fun MessageBubble(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var anchorBounds by remember { mutableStateOf(IntRect.Zero) }
-    val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     val fontScale = FontSizeOption.from(LocalAppSettings.current.fontSizeKey).scale
     val showUidInChat = LocalAppSettings.current.showUidInChat

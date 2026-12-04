@@ -34,7 +34,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -44,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.paigu.chahua.R
 import net.paigu.chahua.data.models.MessageDto
+import net.paigu.chahua.ui.common.LinkOpener
 import net.paigu.chahua.ui.common.markdown.ChatMarkdownCodeBlock
 import net.paigu.chahua.ui.common.markdown.ChatMarkdownText
 import net.paigu.chahua.ui.common.markdown.rememberChatMarkdownText
@@ -72,7 +72,7 @@ internal fun MessageBody(
         mine = mine,
         revealedSpoilers = revealed,
     )
-    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
     val textColor = if (mine) {
         MaterialTheme.colorScheme.onPrimaryContainer
     } else {
@@ -81,7 +81,7 @@ internal fun MessageBody(
     val onTapOffset: (Int) -> Unit = { offset ->
         val link = body.links.firstOrNull { offset >= it.start && offset < it.end }
         if (link != null) {
-            runCatching { uriHandler.openUri(link.url) }
+            LinkOpener.open(context, link.url)
         } else {
             body.spoilerAt(offset)?.let { spoiler ->
                 revealed = if (spoiler.index in revealed) {
