@@ -796,6 +796,16 @@ internal fun MessageBubble(
                 modifier = Modifier.padding(start = 4.dp, top = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                // 编辑过的消息在时间前标注「已编辑」（服务端只给 isEdited，没有编辑时间）。
+                if (message.isEdited && !message.isDeleted) {
+                    Text(
+                        text = stringResource(R.string.chat_message_edited),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 10.sp,
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
                 Text(
                     text = formatTime(message.createdAt),
                     style = MaterialTheme.typography.labelSmall,

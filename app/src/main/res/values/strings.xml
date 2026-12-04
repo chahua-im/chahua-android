@@ -627,6 +627,7 @@
     <string name="chat_selection_recall_failed">Recall failed: %1$s</string>
 
     <string name="chat_message_deleted">Message deleted</string>
+    <string name="chat_message_edited">Edited</string>
     <string name="chat_placeholder_pending_audio">[Pending voice]</string>
     <string name="chat_placeholder_nested_forward">[Chat history]</string>
     <string name="chat_placeholder_unknown">[Message unavailable]</string>

@@ -625,6 +625,7 @@
     <string name="chat_selection_recall_failed">撤回失败：%1$s</string>
 
     <string name="chat_message_deleted">消息已删除</string>
+    <string name="chat_message_edited">已编辑</string>
     <string name="chat_placeholder_pending_audio">[待转码语音]</string>
     <string name="chat_placeholder_nested_forward">[聊天记录]</string>
     <string name="chat_placeholder_unknown">[无法显示的消息]</string>

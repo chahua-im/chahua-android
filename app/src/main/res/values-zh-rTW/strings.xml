@@ -614,6 +614,7 @@
     <string name="chat_selection_recall_failed">收回失敗：%1$s</string>
 
     <string name="chat_message_deleted">訊息已刪除</string>
+    <string name="chat_message_edited">已編輯</string>
     <string name="chat_placeholder_pending_audio">[待轉碼語音]</string>
     <string name="chat_placeholder_nested_forward">[聊天記錄]</string>
     <string name="chat_placeholder_unknown">[無法顯示的訊息]</string>
