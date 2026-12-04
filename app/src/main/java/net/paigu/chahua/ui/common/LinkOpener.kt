@@ -22,36 +22,47 @@ object LinkOpener {
 
     fun open(context: Context, url: String, settings: AppSettings = AppGraph.settings.snapshot()) {
         val uri = runCatching { Uri.parse(url.trim()) }.getOrNull() ?: return
-        val scheme = uri.scheme?.lowercase()
-        if (scheme != "http" && scheme != "https") {
-            startView(context, uri)
-            return
+        val mode = if (isWebUrl(uri)) {
+            LinkOpenModeOption.from(settings.linkOpenMode)
+        } else {
+            LinkOpenModeOption.BROWSER
         }
-        when (LinkOpenModeOption.from(settings.linkOpenMode)) {
-            LinkOpenModeOption.CUSTOM_TABS -> openCustomTab(context, uri)
-            LinkOpenModeOption.BROWSER -> startView(context, uri)
+        val launched = runCatching {
+            context.startActivity(
+                buildIntent(uri, mode).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            true
+        }.getOrDefault(false)
+        // Custom Tabs 需要浏览器实现 CustomTabsService；没有的话退回普通 ACTION_VIEW。
+        if (!launched && mode == LinkOpenModeOption.CUSTOM_TABS) {
+            runCatching {
+                context.startActivity(
+                    buildIntent(uri, LinkOpenModeOption.BROWSER)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }.onFailure { if (it !is ActivityNotFoundException) throw it }
         }
     }
 
-    private fun openCustomTab(context: Context, uri: Uri) {
-        val launched = runCatching {
+    /**
+     * 只构造 intent，不启动；调用方与测试都用它判断两种模式的差别。
+     *
+     * Custom Tabs 的 `intent` 里带的是 `android.support.customtabs.*` extras，
+     * 普通模式只有 `ACTION_VIEW`。
+     */
+    fun buildIntent(uri: Uri, mode: LinkOpenModeOption): Intent = when {
+        mode == LinkOpenModeOption.CUSTOM_TABS && isWebUrl(uri) ->
             CustomTabsIntent.Builder()
                 .setShowTitle(true)
                 .build()
-                .launchUrl(context, uri)
-            true
-        }.getOrDefault(false)
-        if (!launched) startView(context, uri)
+                .intent
+                .apply { data = uri }
+
+        else -> Intent(Intent.ACTION_VIEW, uri)
     }
 
-    private fun startView(context: Context, uri: Uri) {
-        runCatching {
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW, uri)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-        }.onFailure {
-            if (it !is ActivityNotFoundException) throw it
-        }
+    private fun isWebUrl(uri: Uri): Boolean {
+        val scheme = uri.scheme?.lowercase() ?: return false
+        return scheme == "http" || scheme == "https"
     }
 }
