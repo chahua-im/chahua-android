@@ -131,6 +131,7 @@ import kotlin.math.sqrt
 import net.paigu.chahua.BuildConfig
 import net.paigu.chahua.R
 import net.paigu.chahua.data.AppLanguage
+import net.paigu.chahua.data.LinkOpenModeOption
 import net.paigu.chahua.data.FontSizeOption
 import net.paigu.chahua.data.LogLevelOption
 import net.paigu.chahua.data.SessionManager
@@ -403,6 +404,8 @@ private fun SettingsScreen(
             plusOneEnabled = settings.plusOneEnabled,
             videoPrecacheEnabled = settings.videoPrecacheEnabled,
             videoPrecacheOnMetered = settings.videoPrecacheOnMetered,
+            linkOpenMode = LinkOpenModeOption.from(settings.linkOpenMode),
+            appLinksEnabled = settings.appLinksEnabled,
             updateState = updateState,
             onCheckForUpdates = viewModel::checkForUpdates,
             onDismissUpdateDialog = viewModel::dismissUpdateDialog,
@@ -418,6 +421,8 @@ private fun SettingsScreen(
             onPlusOneEnabledChange = viewModel::setPlusOneEnabled,
             onVideoPrecacheEnabledChange = viewModel::setVideoPrecacheEnabled,
             onVideoPrecacheOnMeteredChange = viewModel::setVideoPrecacheOnMetered,
+            onLinkOpenModeChange = viewModel::setLinkOpenMode,
+            onAppLinksEnabledChange = viewModel::setAppLinksEnabled,
         )
         SettingsPage.CHAT -> ChatSettingsScreen(
             viewModel = chatSettingsViewModel,
