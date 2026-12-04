@@ -79,9 +79,15 @@ data class PrivacyUiState(
     /** 好友验证模式与问题：隐私首页摘要读 [FriendVerificationUiState.applied]。 */
     val friend: FriendVerificationUiState = FriendVerificationUiState(),
     val presence: PresenceSettingsResponse? = null,
+    /** 服务端已确认的在线状态设置：保存失败时回滚到这里。 */
+    val presenceApplied: PresenceSettingsResponse? = null,
+    /** 最近一次请求保存的可见性：保存失败后「重试」重新提交它。 */
+    val presenceRequested: String? = null,
     val presenceLoading: Boolean = false,
     val presenceFailed: Boolean = false,
     val presenceSaving: Boolean = false,
+    val presenceSaved: Boolean = false,
+    val presenceSaveFailed: Boolean = false,
     val receipt: ReadReceiptSettingsResponse? = null,
     val receiptLoading: Boolean = false,
     val receiptFailed: Boolean = false,
@@ -285,7 +291,17 @@ class PrivacyViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(presenceLoading = true, presenceFailed = false)
             runCatching { api.presenceSettings() }
-                .onSuccess { _uiState.value = _uiState.value.copy(presenceLoading = false, presence = it) }
+                .onSuccess {
+                    _uiState.value = _uiState.value.copy(
+                        presenceLoading = false,
+                        presence = it,
+                        presenceApplied = it,
+                        presenceRequested = it.visibility,
+                        presenceSaving = false,
+                        presenceSaved = false,
+                        presenceSaveFailed = false,
+                    )
+                }
                 .onFailure {
                     _uiState.value = _uiState.value.copy(presenceLoading = false, presenceFailed = true)
                 }
@@ -293,25 +309,50 @@ class PrivacyViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun setPresenceVisibility(visibility: String) {
+    /** 选择在线状态可见性：先乐观更新，保存失败再回滚到已确认值。 */
+    fun choosePresenceVisibility(visibility: String) {
         val current = _uiState.value
-        if (current.presenceSaving) return
+        if (current.presenceSaving || current.presenceLoading) return
+        if (visibility == current.presence?.visibility) return
+        savePresenceVisibility(visibility)
+    }
+
+    /** 保存失败后按 PWA 的「重试」重新提交上次请求的可见性。 */
+    fun retryPresenceSave() {
+        val requested = _uiState.value.presenceRequested ?: return
+        savePresenceVisibility(requested)
+    }
+
+    private fun savePresenceVisibility(visibility: String) {
+        if (_uiState.value.presenceSaving) return
+        val current = _uiState.value
         viewModelScope.launch {
             _uiState.value = current.copy(
                 presenceSaving = true,
+                presenceRequested = visibility,
                 presence = current.presence?.copy(visibility = visibility),
+                presenceSaved = false,
+                presenceSaveFailed = false,
             )
             runCatching { api.updatePresenceSettings(visibility) }
                 .onSuccess { saved ->
-                    _uiState.value = _uiState.value.copy(presenceSaving = false, presence = saved)
+                    _uiState.value = _uiState.value.copy(
+                        presenceSaving = false,
+                        presence = saved,
+                        presenceApplied = saved,
+                        presenceRequested = saved.visibility,
+                        presenceSaved = true,
+                    )
                     // 可见性变化会影响已缓存的在线状态：立刻重取快照。
                     AppGraph.presence.refresh()
                 }
                 .onFailure {
-                    _uiState.value = _uiState.value.copy(
+                    val latest = _uiState.value
+                    _uiState.value = latest.copy(
                         presenceSaving = false,
-                        presence = current.presence,
-                        message = getString(R.string.privacy_save_failed, it.message.orEmpty()),
+                        presence = latest.presenceApplied,
+                        presenceSaved = false,
+                        presenceSaveFailed = true,
                     )
                 }
         }

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.RemoveCircleOutline
@@ -364,7 +365,12 @@ internal fun BlockedUsersScreen(
     }
 }
 
-/** 在线状态可见性设置 + 例外。 */
+/**
+ * 在线状态可见性设置 + 例外。
+ *
+ * 与 PWA 的 presence-settings 页一致：选项带图标，保存中 / 保存失败可重试 /
+ * 「已保存」统一落在卡片底部的状态行，说明文案用双方互惠的措辞。
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PresenceSettingsScreen(
@@ -389,25 +395,141 @@ internal fun PresenceSettingsScreen(
             )
         },
     ) { padding ->
-        PrivacySettingsBody(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            loading = state.presenceLoading && state.presence == null,
-            failed = state.presenceFailed,
-            retry = { viewModel.loadPresence() },
-            options = listOf(
-                "everyone" to stringResource(R.string.privacy_presence_everyone),
-                "friends" to stringResource(R.string.privacy_presence_friends),
-                "nobody" to stringResource(R.string.privacy_presence_nobody),
-            ),
-            selected = state.presence?.visibility ?: "everyone",
-            saving = state.presenceSaving,
-            note = stringResource(R.string.privacy_presence_note),
-            onSelect = viewModel::setPresenceVisibility,
-        ) {
-            PrivacyExceptionsSection(
-                kind = PrivacyExceptionKind.PRESENCE,
-                state = state,
-                viewModel = viewModel,
+        when {
+            state.presenceLoading && state.presence == null -> {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+            state.presenceFailed -> {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.privacy_load_failed),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    TextButton(onClick = { viewModel.loadPresence() }) {
+                        Text(stringResource(R.string.retry))
+                    }
+                }
+            }
+            else -> {
+                val selected = state.presence?.visibility
+                val enabled = !state.presenceSaving
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Card(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                        PresenceOptionRow(
+                            label = stringResource(R.string.privacy_presence_everyone),
+                            icon = Icons.Filled.Visibility,
+                            selected = selected == "everyone",
+                            enabled = enabled,
+                            onSelect = { viewModel.choosePresenceVisibility("everyone") },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        PresenceOptionRow(
+                            label = stringResource(R.string.privacy_presence_friends),
+                            icon = Icons.Filled.Group,
+                            selected = selected == "friends",
+                            enabled = enabled,
+                            onSelect = { viewModel.choosePresenceVisibility("friends") },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        PresenceOptionRow(
+                            label = stringResource(R.string.privacy_presence_nobody),
+                            icon = Icons.Filled.VisibilityOff,
+                            selected = selected == "nobody",
+                            enabled = enabled,
+                            onSelect = { viewModel.choosePresenceVisibility("nobody") },
+                        )
+                        Text(
+                            text = stringResource(R.string.privacy_presence_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                        PrivacySaveStatus(
+                            saving = state.presenceSaving,
+                            failed = state.presenceSaveFailed,
+                            saved = state.presenceSaved,
+                            onRetry = viewModel::retryPresenceSave,
+                        )
+                    }
+                    PrivacyExceptionsSection(
+                        kind = PrivacyExceptionKind.PRESENCE,
+                        state = state,
+                        viewModel = viewModel,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PresenceOptionRow(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    enabled: Boolean,
+    onSelect: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onSelect)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        RadioButton(selected = selected, onClick = onSelect, enabled = enabled)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+/** 保存状态行：保存中 / 保存失败（可重试）/ 已保存，与 PWA 的 save-status 行一致。 */
+@Composable
+private fun PrivacySaveStatus(
+    saving: Boolean,
+    failed: Boolean,
+    saved: Boolean,
+    onRetry: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when {
+            saving -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            failed -> {
+                Text(
+                    text = stringResource(R.string.privacy_save_failed_retry),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onRetry) {
+                    Text(stringResource(R.string.retry))
+                }
+            }
+            saved -> Text(
+                text = stringResource(R.string.privacy_saved),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
