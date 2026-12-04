@@ -72,6 +72,8 @@ data class FriendVerificationUiState(
 data class PrivacyUiState(
     val loadingHome: Boolean = false,
     val blocksLoading: Boolean = false,
+    /** 是否已经成功拿到过一次拉黑列表：区分「加载中」和「确实没人」。 */
+    val blocksLoaded: Boolean = false,
     val blocks: List<BlockEntry> = emptyList(),
     val blocksFailed: Boolean = false,
     /** 好友验证模式与问题：隐私首页摘要读 [FriendVerificationUiState.applied]。 */
@@ -124,6 +126,7 @@ class PrivacyViewModel(application: Application) : AndroidViewModel(application)
                 .onSuccess {
                     _uiState.value = _uiState.value.copy(
                         blocksLoading = false,
+                        blocksLoaded = true,
                         blocks = it,
                     )
                 }

@@ -67,7 +67,9 @@ import net.paigu.chahua.ui.common.UserProfileDialog
 /**
  * 隐私首页：拉黑、好友验证、在线状态、已读回执四行摘要。
  *
- * 摘要全部消费服务端的绝对设置（异常计数来自 `exceptionCount`），
+ * 与 PWA 的 privacy-settings 页一致：每行独立加载，加载中显示 spinner，
+ * 失败时显示「加载失败，点击重试」并且点击只重试这一行、不跳转。
+ * 摘要全部消费服务端的绝对设置（例外计数来自 `exceptionCount`），
  * 不在客户端按已加载的好友列表推算。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -106,49 +108,98 @@ internal fun PrivacyScreen(
                 .padding(16.dp),
         ) {
             Card(modifier = Modifier.fillMaxWidth()) {
-                SettingsEntryRow(
+                PrivacySummaryRow(
                     icon = Icons.Filled.Block,
                     title = stringResource(R.string.privacy_blocked_users),
-                    subtitle = when {
-                        state.blocksLoading && state.blocks.isEmpty() ->
-                            stringResource(R.string.settings_loading)
-                        state.blocksFailed -> stringResource(R.string.privacy_load_failed)
-                        state.blocks.isEmpty() -> stringResource(R.string.privacy_none)
-                        else -> stringResource(R.string.privacy_blocked_count, state.blocks.size)
-                    },
-                    onClick = onOpenBlocks,
+                    summary = blocksSummary(state),
+                    onNavigate = onOpenBlocks,
+                    onRetry = viewModel::loadBlocks,
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                SettingsEntryRow(
+                PrivacySummaryRow(
                     icon = Icons.Filled.PersonAdd,
                     title = stringResource(R.string.settings_friend_verification),
-                    subtitle = friendModeSummary(state.friend),
-                    onClick = onOpenFriendVerification,
+                    summary = friendSummary(state.friend),
+                    onNavigate = onOpenFriendVerification,
+                    onRetry = viewModel::loadFriendSettings,
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                SettingsEntryRow(
+                PrivacySummaryRow(
                     icon = Icons.Filled.Visibility,
                     title = stringResource(R.string.privacy_presence),
-                    subtitle = presenceSummary(state),
-                    onClick = onOpenPresence,
+                    summary = presenceSummary(state),
+                    onNavigate = onOpenPresence,
+                    onRetry = viewModel::loadPresence,
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                SettingsEntryRow(
+                PrivacySummaryRow(
                     icon = Icons.Filled.VisibilityOff,
                     title = stringResource(R.string.privacy_receipts_title),
-                    subtitle = receiptSummary(state),
-                    onClick = onOpenReceipts,
+                    summary = receiptSummary(state),
+                    onNavigate = onOpenReceipts,
+                    onRetry = viewModel::loadReceipt,
                 )
             }
         }
     }
 }
 
+/** 摘要行的三种状态：加载中 / 加载失败 / 具体取值。 */
+private sealed interface SummaryState {
+    data object Loading : SummaryState
+    data object Failed : SummaryState
+    data class Value(val text: String) : SummaryState
+}
+
+/**
+ * 一行摘要：加载中给 spinner，失败给「加载失败，点击重试」并改成重试当前行，
+ * 成功后才允许跳到子页面（与 PWA 的 `[routerLink]="error() ? null : …"` 一致）。
+ */
 @Composable
-private fun friendModeSummary(friend: FriendVerificationUiState): String = when {
-    friend.failed -> stringResource(R.string.privacy_load_failed)
-    !friend.loaded -> stringResource(R.string.settings_loading)
-    else -> friendModeLabel(friend.applied.mode)
+private fun PrivacySummaryRow(
+    icon: ImageVector,
+    title: String,
+    summary: SummaryState,
+    onNavigate: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    SettingsEntryRow(
+        icon = icon,
+        title = title,
+        subtitle = when (summary) {
+            SummaryState.Loading -> null
+            SummaryState.Failed -> stringResource(R.string.privacy_row_load_failed)
+            is SummaryState.Value -> summary.text
+        },
+        onClick = if (summary is SummaryState.Failed) onRetry else onNavigate,
+        trailing = if (summary is SummaryState.Loading) {
+            {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                )
+            }
+        } else {
+            null
+        },
+    )
+}
+
+@Composable
+private fun blocksSummary(state: PrivacyUiState): SummaryState = when {
+    state.blocksFailed -> SummaryState.Failed
+    !state.blocksLoaded -> SummaryState.Loading
+    state.blocks.isEmpty() -> SummaryState.Value(stringResource(R.string.privacy_none))
+    else -> SummaryState.Value(
+        stringResource(R.string.privacy_blocked_count, state.blocks.size),
+    )
+}
+
+@Composable
+private fun friendSummary(friend: FriendVerificationUiState): SummaryState = when {
+    friend.failed -> SummaryState.Failed
+    !friend.loaded -> SummaryState.Loading
+    else -> SummaryState.Value(friendModeLabel(friend.applied.mode))
 }
 
 @Composable
@@ -162,40 +213,51 @@ private fun friendModeLabel(mode: String): String = stringResource(
 )
 
 @Composable
-private fun presenceSummary(state: PrivacyUiState): String {
-    if (state.presenceFailed) return stringResource(R.string.privacy_load_failed)
-    val settings = state.presence ?: return stringResource(R.string.settings_loading)
-    val label = stringResource(
-        when (settings.visibility) {
-            "friends" -> R.string.privacy_presence_friends
-            "nobody" -> R.string.privacy_presence_nobody
-            else -> R.string.privacy_presence_everyone
-        },
-    )
-    return if (settings.exceptionCount > 0) {
-        "$label · ${stringResource(R.string.privacy_exception_count, settings.exceptionCount)}"
-    } else {
-        label
+private fun presenceSummary(state: PrivacyUiState): SummaryState {
+    val settings = state.presence
+    return when {
+        state.presenceFailed -> SummaryState.Failed
+        settings == null -> SummaryState.Loading
+        else -> {
+            val label = stringResource(
+                when (settings.visibility) {
+                    "friends" -> R.string.privacy_presence_friends
+                    "nobody" -> R.string.privacy_presence_nobody
+                    else -> R.string.privacy_presence_everyone
+                },
+            )
+            SummaryState.Value(withExceptionCount(label, settings.exceptionCount))
+        }
     }
 }
 
 @Composable
-private fun receiptSummary(state: PrivacyUiState): String {
-    if (state.receiptFailed) return stringResource(R.string.privacy_load_failed)
-    val settings = state.receipt ?: return stringResource(R.string.settings_loading)
-    val label = stringResource(
-        if (settings.visibility == "nobody") {
-            R.string.privacy_receipts_off
-        } else {
-            R.string.privacy_receipts_on
-        },
-    )
-    return if (settings.exceptionCount > 0) {
-        "$label · ${stringResource(R.string.privacy_exception_count, settings.exceptionCount)}"
+private fun receiptSummary(state: PrivacyUiState): SummaryState {
+    val settings = state.receipt
+    return when {
+        state.receiptFailed -> SummaryState.Failed
+        settings == null -> SummaryState.Loading
+        else -> {
+            val label = stringResource(
+                if (settings.visibility == "nobody") {
+                    R.string.privacy_receipts_off
+                } else {
+                    R.string.privacy_receipts_on
+                },
+            )
+            SummaryState.Value(withExceptionCount(label, settings.exceptionCount))
+        }
+    }
+}
+
+/** 「所有人 （2 个例外）」：例外计数由服务端给出，0 时不追加。 */
+@Composable
+private fun withExceptionCount(label: String, exceptionCount: Long): String =
+    if (exceptionCount > 0) {
+        "$label ${stringResource(R.string.privacy_exception_count, exceptionCount)}"
     } else {
         label
     }
-}
 
 /** 拉黑列表：每行显示昵称与解除入口，点击头像/行打开资料页。 */
 @OptIn(ExperimentalMaterial3Api::class)
