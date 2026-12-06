@@ -63,6 +63,9 @@ private const val CACHE_WRITE_DEBOUNCE_MS = 800L
 /** 单张图片的上传上限：超过就拒绝发送，避免把超大原图塞进对象存储。 */
 private const val MAX_IMAGE_BYTES = 20L * 1024 * 1024
 
+/** 进入会话时最多向前补几页未读（每页 100 条）；只影响定位后往下阅读的连续长度。 */
+private const val MAX_UNREAD_PAGES = 10
+
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private val api = AppGraph.api
@@ -693,57 +696,45 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val chatId = _chatId.value ?: return
         val threadId = _threadId.value
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(loading = true, error = null)
+            _uiState.value = _uiState.value.copy(
+                loading = true,
+                initialScrollPending = true,
+                error = null,
+            )
             runCatching {
                 // 优先用 messageSync.page 取“与游标一致”的快照；不支持时退回 REST 历史。
                 syncPage(chatId, threadId, max = 100) ?: api.messages(chatId = chatId, threadId = threadId, max = 100)
             }
                 .onSuccess { resp ->
                     store.setMessages(chatId, threadId, resp.messages)
-                    captureUnreadDivider(chatId, threadId, resp.messages)
+                    // 先取「第一条未读」再上报已读：markRead() 成功后会把本地未读数清零、
+                    // 已读位置推到最新，顺序反过来时定位会随网络时序偶发失效。
+                    val target = resolveInitialScrollTarget(chatId, threadId)
+                    // 没有未读时 target 为 null，不能把「已取过」标记置位，
+                    // 否则会话数据稍后才就绪（首个 loadMessages 拿不到 lastRead）时，
+                    // 分隔线就永远不会出现。
+                    if (!unreadDividerCaptured && target != null) {
+                        unreadDividerCaptured = true
+                        _uiState.value = _uiState.value.copy(unreadDividerBeforeId = target)
+                    }
+                    val currentTarget = _uiState.value.scrollToMessageId
+                    val scrollTarget = currentTarget ?: target
                     _uiState.value = _uiState.value.copy(
                         hasNewer = resp.newerCursor != null,
+                        scrollToMessageId = scrollTarget,
+                        // 有定位目标时挡住吸底，等 scrollToMessageId 消费完再放开。
+                        initialScrollPending = scrollTarget != null,
                     )
                     resp.messages.lastOrNull()?.let { markRead(it.id) }
-                    val target = resolveInitialScrollTarget(chatId, threadId)
-                    val currentTarget = _uiState.value.scrollToMessageId
-                    _uiState.value = _uiState.value.copy(
-                        scrollToMessageId = currentTarget ?: target,
-                    )
                 }
                 .onFailure {
-                    _uiState.value = _uiState.value.copy(error = it.message)
+                    _uiState.value = _uiState.value.copy(
+                        error = it.message,
+                        initialScrollPending = false,
+                    )
                 }
             _uiState.value = _uiState.value.copy(loading = false)
         }
-    }
-
-    /**
-     * 未读分隔线：进入会话时按服务端的已读位置取一次「第一条未读」，之后固定不动。
-     *
-     * 这样在阅读过程中（本地已标记已读）分隔线不会追着最新消息跑；重新进入会话才重新取。
-     */
-    private fun captureUnreadDivider(chatId: String, threadId: String?, messages: List<MessageDto>) {
-        if (unreadDividerCaptured) return
-        unreadDividerCaptured = true
-        val lastRead = lastReadIdFor(chatId, threadId) ?: return
-        val firstUnread = messages.firstOrNull { compareIds(it.id, lastRead) > 0 } ?: return
-        _uiState.value = _uiState.value.copy(unreadDividerBeforeId = firstUnread.id)
-    }
-
-    private fun lastReadIdFor(chatId: String, threadId: String?): String? =
-        if (threadId.isNullOrBlank()) {
-            store.chats.value.firstOrNull { it.id == chatId }?.lastReadMessageId
-        } else {
-            store.threads.value
-                .firstOrNull { it.chatId == chatId && it.threadRootMessage?.id == threadId }
-                ?.lastReadMessageId
-        }
-
-    private fun compareIds(a: String, b: String): Int {
-        val left = a.toLongOrNull()
-        val right = b.toLongOrNull()
-        return if (left != null && right != null) left.compareTo(right) else a.compareTo(b)
     }
 
     /**
@@ -1282,7 +1273,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearScrollTarget() {
-        _uiState.value = _uiState.value.copy(scrollToMessageId = null)
+        _uiState.value = _uiState.value.copy(
+            scrollToMessageId = null,
+            initialScrollPending = false,
+        )
     }
 
     /**
@@ -1729,7 +1723,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** 进入会话后，定位到第一条未读消息；必要时向前分页补齐未读消息。*/
+    /**
+     * 进入会话后，定位到最后一次已读位置之后的第一条未读；必要时分页把未读消息补齐。
+     *
+     * 未读数可能上千，分页只是为了把消息补进时间线：目标始终是**第一页**的第一条，
+     * 不能被后续分页覆盖，否则未读越多、定位偏移越远（会落到第 N 页的开头）。
+     */
     private suspend fun resolveInitialScrollTarget(chatId: String, threadId: String?): String? {
         val lastRead: String?
         val unread: Long
@@ -1753,11 +1752,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         var cursor = lastRead ?: "0"
         var firstUnread: String? = null
-        repeat(10) {
+        repeat(MAX_UNREAD_PAGES) {
             val resp = api.messages(chatId = chatId, after = cursor, threadId = threadId, max = 100)
             if (resp.messages.isEmpty()) return firstUnread
             store.appendMessages(chatId, threadId, resp.messages)
-            firstUnread = resp.messages.first().id
+            // 只有第一页的第一条是「第一条未读」，后面几页只是把消息补进时间线。
+            if (firstUnread == null) firstUnread = resp.messages.first().id
             if (resp.messages.size < 100) return firstUnread
             cursor = resp.messages.last().id
         }
