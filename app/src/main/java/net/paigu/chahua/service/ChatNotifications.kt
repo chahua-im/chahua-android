@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import net.paigu.chahua.R
@@ -107,13 +108,19 @@ object ChatNotifications {
         )
     }
 
-    /** 按群聊 / 话题分别推送：同一群聊或话题只保留一条通知。 */
+    /**
+     * 按群聊 / 话题分别推送：同一群聊或话题只保留一条通知。
+     *
+     * [largeIcon] 是这个会话的头像：通知栏里显示成会话图标，一眼能看出是谁/哪个群；
+     * 拉取失败时传 null，退回应用自己的通知图标。
+     */
     fun notifyMessage(
         context: Context,
         chatId: String,
         threadRootId: String?,
         title: String,
         content: String,
+        largeIcon: Bitmap? = null,
     ) {
         val threadMode = !threadRootId.isNullOrBlank()
         val notificationId = notificationId(chatId, threadRootId)
@@ -122,6 +129,7 @@ object ChatNotifications {
             if (threadMode) CHANNEL_THREADS else CHANNEL_CHATS,
         )
             .setSmallIcon(R.drawable.ic_notification_mono)
+            .setLargeIcon(largeIcon)
             .setContentTitle(title)
             .setContentText(content)
             .setContentIntent(contentIntent(context, chatId, threadRootId, title, notificationId))

@@ -4,7 +4,12 @@ import android.app.Notification
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.os.IBinder
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.toBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -95,14 +100,52 @@ class ChatMessagingService : Service() {
     private fun notifyNewMessage(msg: MessageDto) {
         val sender = msg.sender.name?.takeIf { it.isNotBlank() }
             ?: getString(R.string.message_sender_unknown)
+        val title = resolveTitle(msg)
+        val content = getString(R.string.message_sender_format, sender, previewText(msg))
+        val avatarUrl = resolveAvatarUrl(msg)
+        if (avatarUrl == null) {
+            postMessageNotification(msg, title, content, null)
+            return
+        }
+        // 头像要下载解码，放到 IO 协程里做，不阻塞消息处理；失败就用默认通知图标。
+        scope.launch {
+            postMessageNotification(msg, title, content, loadAvatarBitmap(avatarUrl))
+        }
+    }
+
+    private fun postMessageNotification(
+        msg: MessageDto,
+        title: String,
+        content: String,
+        largeIcon: Bitmap?,
+    ) {
         ChatNotifications.notifyMessage(
             context = this,
             chatId = msg.chatId,
             threadRootId = msg.replyRootId,
-            title = resolveTitle(msg),
-            content = getString(R.string.message_sender_format, sender, previewText(msg)),
+            title = title,
+            content = content,
+            largeIcon = largeIcon,
         )
     }
+
+    /** 会话头像地址：群聊用群头像，私聊用对端头像。 */
+    private fun resolveAvatarUrl(msg: MessageDto): String? {
+        val chat = AppGraph.store.chats.value.firstOrNull { it.id == msg.chatId } ?: return null
+        return chat.avatar?.takeIf { it.isNotBlank() }
+            ?: chat.peer?.avatarUrl?.takeIf { it.isNotBlank() }
+    }
+
+    /** 用全应用共用的 Coil ImageLoader（带鉴权头和缓存）把头像解成通知大图标。 */
+    private suspend fun loadAvatarBitmap(url: String): Bitmap? = runCatching {
+        val request = ImageRequest.Builder(this)
+            .data(url)
+            .size(192)
+            .allowHardware(false)
+            .build()
+        val result = AppGraph.imageLoader.execute(request)
+        (result as? SuccessResult)?.image?.toBitmap()
+    }.getOrNull()
 
     /**
      * 通知标题：话题用所属群名；私聊用对方昵称（服务端下发的 `chat.name` 在私聊里
