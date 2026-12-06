@@ -65,9 +65,23 @@ class FcmMessagingService : FirebaseMessagingService() {
             context = this,
             chatId = payload.chatId,
             threadRootId = payload.threadRootId,
-            title = payload.chatName.takeIf { it.isNotBlank() } ?: getString(R.string.app_name),
+            title = resolveTitle(payload),
             content = getString(R.string.message_sender_format, sender, payload.previewText(this)),
         )
+    }
+
+    /**
+     * 通知标题：本地有会话数据时用展示名（私聊取对端昵称，群里是群名），
+     * 进程被回收后由 FCM 拉起、拿不到本地会话时退回服务端下发的 chatName。
+     */
+    private fun resolveTitle(payload: FcmPayload): String {
+        val chat = AppGraph.store.chats.value.firstOrNull { it.id == payload.chatId }
+        return ChatNotifications.titleFor(
+            threadChatName = null,
+            chat = chat,
+            senderName = payload.senderName,
+        ) ?: payload.chatName.takeIf { it.isNotBlank() }
+        ?: getString(R.string.app_name)
     }
 }
 

@@ -9,6 +9,8 @@ import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import net.paigu.chahua.R
+import net.paigu.chahua.data.models.ChatDto
+import net.paigu.chahua.data.models.isDm
 import net.paigu.chahua.ui.chat.ChatActivity
 import net.paigu.chahua.ui.main.MainActivity
 
@@ -44,6 +46,34 @@ object ChatNotifications {
         } else {
             threadNotificationId(chatId, threadRootId)
         }
+
+    /**
+     * 通知标题的选取规则（前台 WebSocket 与 FCM 共用）：
+     *
+     * 1. 话题通知用话题所属群名；
+     * 2. 私聊用**对端昵称**——服务端下发的 `chat.name` 在私聊里是服务端名称，
+     *    直接拿来当标题就是「通知栏显示服务器名称」；
+     * 3. 群里用群名；
+     * 4. 都对不上时退回消息发送者昵称（FCM 在进程被回收后拿不到本地会话，只有这个）。
+     *
+     * 返回 null 表示没有可用标题，由调用方回退到 chatId / app 名。
+     */
+    fun titleFor(
+        threadChatName: String?,
+        chat: ChatDto?,
+        senderName: String?,
+    ): String? {
+        threadChatName?.takeIf { it.isNotBlank() }?.let { return it }
+        if (chat != null) {
+            if (chat.isDm) {
+                // 私聊里发送者就是对方，比对端信息（可能没下发）更可靠。
+                chat.peer?.username?.takeIf { it.isNotBlank() }?.let { return it }
+                senderName?.takeIf { it.isNotBlank() }?.let { return it }
+            }
+            chat.name?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return senderName?.takeIf { it.isNotBlank() }
+    }
 
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)

@@ -92,6 +92,10 @@ class ChatMessagingService : Service() {
         )
     }
 
+    /**
+     * 通知标题：话题用所属群名；私聊用对方昵称（服务端下发的 `chat.name` 在私聊里
+     * 是服务端名称，不能直接当标题），对端信息缺失时退回消息发送者昵称。
+     */
     private fun resolveTitle(msg: MessageDto): String {
         val thread = msg.replyRootId?.let { rootId ->
             AppGraph.store.threads.value.firstOrNull {
@@ -99,7 +103,11 @@ class ChatMessagingService : Service() {
             }
         }
         val chat = AppGraph.store.chats.value.firstOrNull { it.id == msg.chatId }
-        return thread?.chatName ?: chat?.name ?: msg.chatId
+        return ChatNotifications.titleFor(
+            threadChatName = thread?.chatName,
+            chat = chat,
+            senderName = msg.sender.name,
+        ) ?: msg.chatId
     }
 
     private fun previewText(msg: MessageDto): String {
