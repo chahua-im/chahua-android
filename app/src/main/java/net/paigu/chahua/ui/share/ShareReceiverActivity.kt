@@ -9,7 +9,6 @@ import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,6 +66,7 @@ import net.paigu.chahua.data.models.displayName
 import net.paigu.chahua.ui.common.UserAvatar
 import net.paigu.chahua.ui.main.formatBytes
 import net.paigu.chahua.ui.theme.ChahuaTheme
+import net.paigu.chahua.ui.theme.setUpEdgeToEdge
 import java.util.UUID
 
 /**
@@ -97,7 +97,7 @@ class ShareReceiverActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        setUpEdgeToEdge()
         payload = ShareIntents.readPayload(this, intent)
         setContent {
             ChahuaTheme {

@@ -6,7 +6,6 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -98,6 +97,7 @@ import net.paigu.chahua.ui.common.messagePreviewText
 import net.paigu.chahua.ui.media.MediaViewerActivity
 import net.paigu.chahua.ui.theme.ChahuaTheme
 import net.paigu.chahua.ui.theme.LocalAppSettings
+import net.paigu.chahua.ui.theme.setUpEdgeToEdge
 
 class GroupInfoActivity : ComponentActivity() {
 
@@ -117,7 +117,7 @@ class GroupInfoActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        setUpEdgeToEdge()
         val chatId = intent.getStringExtra(EXTRA_CHAT_ID) ?: run {
             finish()
             return

@@ -8,7 +8,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.View
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.graphics.Insets
@@ -33,6 +32,7 @@ import net.paigu.chahua.core.BatteryOptimization
 import net.paigu.chahua.data.AppLocale
 import net.paigu.chahua.data.UpdateChecker
 import net.paigu.chahua.ui.theme.ChahuaTheme
+import net.paigu.chahua.ui.theme.setUpEdgeToEdge
 
 /**
  * 主框架：底部导航栏（聊天 / 设置），内容区由两个 Fragment 承载。
@@ -60,7 +60,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        setUpEdgeToEdge()
         setContentView(R.layout.activity_main)
 
         // 全局底栏可见时，Fragment 内容区不会延伸到系统导航栏后面；
