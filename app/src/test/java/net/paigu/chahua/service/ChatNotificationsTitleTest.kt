@@ -3,7 +3,9 @@ package net.paigu.chahua.service
 import net.paigu.chahua.data.models.ChatDto
 import net.paigu.chahua.data.models.MemberSummaryDto
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatNotificationsTitleTest {
@@ -75,5 +77,27 @@ class ChatNotificationsTitleTest {
             senderName = null,
         )
         assertNull(title)
+    }
+
+    // ---- 是否提到了我（决定通知正文用「提到了你」） ----
+
+    @Test
+    fun `被 @ 时算提到了我`() {
+        assertTrue(ChatNotifications.mentionsMe(mentionUids = listOf(7), replyToSenderUid = null, myUid = 7))
+    }
+
+    @Test
+    fun `引用我的消息也算提到了我`() {
+        assertTrue(ChatNotifications.mentionsMe(mentionUids = emptyList(), replyToSenderUid = 7, myUid = 7))
+    }
+
+    @Test
+    fun `@ 别人或引用别人不算`() {
+        assertFalse(ChatNotifications.mentionsMe(mentionUids = listOf(8), replyToSenderUid = 8, myUid = 7))
+    }
+
+    @Test
+    fun `未登录拿不到自己的 uid 时不判定`() {
+        assertFalse(ChatNotifications.mentionsMe(mentionUids = listOf(7), replyToSenderUid = 7, myUid = null))
     }
 }

@@ -671,25 +671,25 @@ class ChatApi(
 
     // ---- 闅愮锛氬湪绾跨姸鎬?/ 宸茶鍥炴墽 / 渚嬪 ----
 
-    /** 褰撳墠鐢ㄦ埛鐨勫湪绾跨姸鎬佸彲瑙佹€э紙`GET /friends/me/presence-settings`锛夈€?*/
+    /** 褰撳墠鐢ㄦ埛鐨勫湪绾跨姸鎬佸彲瑙佹€э紙`GET /me/presence-settings`锛夈€?*/
     suspend fun presenceSettings(): PresenceSettingsResponse =
-        client.get("friends/me/presence-settings")
+        client.get("me/presence-settings")
 
     /** 鏇存柊鍦ㄧ嚎鐘舵€佸彲瑙佹€э紙everyone | friends | nobody锛夈€?*/
     suspend fun updatePresenceSettings(visibility: String): PresenceSettingsResponse =
         client.put(
-            "friends/me/presence-settings",
+            "me/presence-settings",
             body = UpdatePresenceSettingsBody(visibility = visibility),
         )
 
-    /** 褰撳墠鐢ㄦ埛鐨勫凡璇诲洖鎵у彲瑙佹€э紙`GET /friends/me/read-receipt-settings`锛夈€?*/
+    /** 褰撳墠鐢ㄦ埛鐨勫凡璇诲洖鎵у彲瑙佹€э紙`GET /me/read-receipt-settings`锛夈€?*/
     suspend fun readReceiptSettings(): ReadReceiptSettingsResponse =
-        client.get("friends/me/read-receipt-settings")
+        client.get("me/read-receipt-settings")
 
     /** 鏇存柊宸茶鍥炴墽鍙鎬э紙friends | nobody锛夈€?*/
     suspend fun updateReadReceiptSettings(visibility: String): ReadReceiptSettingsResponse =
         client.put(
-            "friends/me/read-receipt-settings",
+            "me/read-receipt-settings",
             body = UpdateReadReceiptSettingsBody(visibility = visibility),
         )
 
@@ -703,7 +703,7 @@ class ChatApi(
         after: String? = null,
         limit: Int = 50,
     ): PrivacyExceptionsResponse = client.get(
-        "friends/me/privacy-exceptions",
+        "me/privacy-exceptions",
         buildMap {
             put("kind", kind)
             after?.let { put("after", it) }
@@ -715,7 +715,7 @@ class ChatApi(
     suspend fun clearPrivacyExceptions(kind: String) {
         client.noContent(
             "DELETE",
-            "friends/me/privacy-exceptions",
+            "me/privacy-exceptions",
             buildMap { put("kind", kind) },
         )
     }

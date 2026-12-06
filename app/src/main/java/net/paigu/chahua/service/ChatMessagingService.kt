@@ -4,7 +4,12 @@ import android.app.Notification
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.os.IBinder
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.toBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -13,6 +18,7 @@ import net.paigu.chahua.R
 import net.paigu.chahua.core.AppGraph
 import net.paigu.chahua.data.AppLog
 import net.paigu.chahua.data.models.MessageDto
+import net.paigu.chahua.ui.common.renderMentionsAsText
 
 /**
  * 后台消息收发服务（前台 Service）：
@@ -93,16 +99,69 @@ class ChatMessagingService : Service() {
 
     /** 按群聊/话题分别推送：同一群聊或话题只保留一条通知，内容为 "user：message"。 */
     private fun notifyNewMessage(msg: MessageDto) {
+        val myUid = AppGraph.session.snapshot().me?.uid
+        // 自己发的消息（比如后台重试补发）不推给自己。
+        if (myUid != null && msg.sender.uid == myUid) return
         val sender = msg.sender.name?.takeIf { it.isNotBlank() }
             ?: getString(R.string.message_sender_unknown)
+        val title = resolveTitle(msg)
+        val preview = previewText(msg)
+        // 被 @ 或被引用时换个说法，让「跟我有关」的消息在通知栏里一眼可见。
+        val content = if (
+            ChatNotifications.mentionsMe(
+                mentionUids = msg.mentions.map { it.uid },
+                replyToSenderUid = msg.replyToMessage?.sender?.uid,
+                myUid = myUid,
+            )
+        ) {
+            getString(R.string.notification_mention_you, sender, preview)
+        } else {
+            getString(R.string.message_sender_format, sender, preview)
+        }
+        val avatarUrl = resolveAvatarUrl(msg)
+        if (avatarUrl == null) {
+            postMessageNotification(msg, title, content, null)
+            return
+        }
+        // 头像要下载解码，放到 IO 协程里做，不阻塞消息处理；失败就用默认通知图标。
+        scope.launch {
+            postMessageNotification(msg, title, content, loadAvatarBitmap(avatarUrl))
+        }
+    }
+
+    private fun postMessageNotification(
+        msg: MessageDto,
+        title: String,
+        content: String,
+        largeIcon: Bitmap?,
+    ) {
         ChatNotifications.notifyMessage(
             context = this,
             chatId = msg.chatId,
             threadRootId = msg.replyRootId,
-            title = resolveTitle(msg),
-            content = getString(R.string.message_sender_format, sender, previewText(msg)),
+            title = title,
+            content = content,
+            largeIcon = largeIcon,
         )
     }
+
+    /** 会话头像地址：群聊用群头像，私聊用对端头像。 */
+    private fun resolveAvatarUrl(msg: MessageDto): String? {
+        val chat = AppGraph.store.chats.value.firstOrNull { it.id == msg.chatId } ?: return null
+        return chat.avatar?.takeIf { it.isNotBlank() }
+            ?: chat.peer?.avatarUrl?.takeIf { it.isNotBlank() }
+    }
+
+    /** 用全应用共用的 Coil ImageLoader（带鉴权头和缓存）把头像解成通知大图标。 */
+    private suspend fun loadAvatarBitmap(url: String): Bitmap? = runCatching {
+        val request = ImageRequest.Builder(this)
+            .data(url)
+            .size(192)
+            .allowHardware(false)
+            .build()
+        val result = AppGraph.imageLoader.execute(request)
+        (result as? SuccessResult)?.image?.toBitmap()
+    }.getOrNull()
 
     /**
      * 通知标题：话题用所属群名；私聊用对方昵称（服务端下发的 `chat.name` 在私聊里
@@ -123,7 +182,8 @@ class ChatMessagingService : Service() {
     }
 
     private fun previewText(msg: MessageDto): String {
-        if (!msg.message.isNullOrBlank()) return msg.message
+        // 通知正文同样要还原 @用户名，不能把 @[uid:N] 直接甩给用户。
+        if (!msg.message.isNullOrBlank()) return renderMentionsAsText(msg.message, msg.mentions)
         if (!msg.sticker?.emoji.isNullOrBlank()) return msg.sticker!!.emoji
         return when (msg.messageType) {
             "image" -> getString(R.string.chat_image)

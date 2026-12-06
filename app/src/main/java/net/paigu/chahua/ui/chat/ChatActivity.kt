@@ -458,7 +458,22 @@ internal fun ChatScreen(
     BackHandler(enabled = uiState.selectionMode) { viewModel.exitSelection() }
 
     var input by remember { mutableStateOf(TextFieldValue("")) }
+    // 输入框里 @名字 对应的 uid：发送时编码回 @[uid:N]，退格时用来整段删除。
+    var mentionDirectory by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    // 草稿恢复 / 编辑历史消息时输入框里可能已经有别的 @名字，用时间线里出现过的用户兜底。
+    val mentionNameIndex = remember(senderDirectory) {
+        senderDirectory.values
+            .mapNotNull { user ->
+                user.name?.takeIf { it.isNotBlank() }?.let { name -> name to user.uid }
+            }
+            .toMap()
+    }
     val activeMentionQuery = remember(input) { extractActiveMentionQuery(input.text) }
+
+    // 换会话时清掉上一个会话的提及映射，避免同名不同 uid 串用。
+    LaunchedEffect(viewModel, chatId, threadId) {
+        mentionDirectory = emptyMap()
+    }
 
     LaunchedEffect(Unit) {
         val restored = viewModel.loadDraft()
@@ -711,7 +726,15 @@ internal fun ChatScreen(
     }
 
     fun sendCurrentMessage() {
-        val text = input.text.trim()
+        // 输入框里显示的是 @名字，发出去之前编码回协议里的 @[uid:N]；
+        // 时间线里出现过的用户作为兜底，覆盖草稿恢复、编辑历史消息这类场景。
+        val text = encodeMentionsForSend(
+            input.text.trim(),
+            mentionNameIndex + mentionDirectory +
+                mentionCandidates.mapNotNull { user ->
+                    user.name?.takeIf { it.isNotBlank() }?.let { it to user.uid }
+                },
+        )
         val attachments = drafts
         val editing = editingMessage
         // 待转发状态：输入框里的内容作为「附言」，随转发一起提交。
@@ -822,19 +845,22 @@ internal fun ChatScreen(
     /** 在输入框光标处插入对 [user] 的 @提及；自己的 uid 视为无效（不插入）。 */
     fun insertMention(user: UserDto): Boolean {
         if (user.uid == viewModel.myUid()) return false
-        val token = "@[uid:${user.uid}] "
+        val name = user.name?.takeIf { it.isNotBlank() } ?: return false
         val current = input
         val start = current.selection.start.coerceIn(0, current.text.length)
         val end = current.selection.end.coerceIn(start, current.text.length)
         val head = current.text.substring(0, start)
         val tail = current.text.substring(end)
-        val prefix = if (head.isNotBlank() && !head.endsWith(" ")) " " else ""
-        val newText = head + prefix + token + tail
-        val cursor = head.length + prefix.length + token.length
+        // 前后各留一个空格：避免「你好@张三」粘连，也方便退格整段删除。
+        val prefix = if (head.isNotEmpty() && !head.last().isWhitespace()) " " else ""
+        val suffix = if (tail.isNotEmpty() && tail.first().isWhitespace()) "" else " "
+        val token = "@$name"
+        val insert = prefix + token + suffix
         input = TextFieldValue(
-            text = newText,
-            selection = TextRange(cursor),
+            text = head + insert + tail,
+            selection = TextRange(head.length + insert.length),
         )
+        mentionDirectory = mentionDirectory + (name to user.uid)
         return true
     }
 
@@ -1216,7 +1242,11 @@ internal fun ChatScreen(
                     MentionSuggestions(
                         candidates = mentionCandidates,
                         onSelect = { user ->
-                            input = replaceMentionToken(input, user.uid)
+                            val name = user.name.orEmpty()
+                            if (name.isNotBlank()) {
+                                input = replaceMentionToken(input, name)
+                                mentionDirectory = mentionDirectory + (name to user.uid)
+                            }
                             focusComposer()
                         },
                     )
@@ -1323,7 +1353,17 @@ internal fun ChatScreen(
                         }
                         TextField(
                             value = input,
-                            onValueChange = { input = it },
+                            onValueChange = { new ->
+                                // 退格落在 @名字 上时整段删除，不留下「@张」这种半截提及。
+                                // 草稿恢复的提及不在本次输入映射里，用时间线发送者与候选列表兜底。
+                                input = applyMentionAwareEdit(
+                                    old = input,
+                                    new = new,
+                                    names = mentionDirectory.keys +
+                                        mentionNameIndex.keys +
+                                        mentionCandidates.mapNotNull { it.name },
+                                )
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .focusRequester(composerFocusRequester)
@@ -1632,10 +1672,20 @@ internal fun ChatScreen(
                                 onAvatarLongClick = { quickMention(it) },
                                 onEdit = {
                                     editingMessage = item.message
-                                    input = TextFieldValue(
-                                        text = item.message.message.orEmpty(),
-                                        selection = TextRange(item.message.message?.length ?: 0),
+                                    // 编辑框里也显示 @名字，而不是协议里的 @[uid:N]。
+                                    val rendered = renderMentionsAsText(
+                                        item.message.message,
+                                        item.message.mentions,
                                     )
+                                    input = TextFieldValue(
+                                        text = rendered,
+                                        selection = TextRange(rendered.length),
+                                    )
+                                    mentionDirectory = mentionDirectory + item.message.mentions
+                                        .mapNotNull { mention ->
+                                            mention.username?.takeIf { it.isNotBlank() }
+                                                ?.let { it to mention.uid }
+                                        }
                                     drafts = emptyList()
                                     showEmojiPanel = false
                                 },

@@ -2,9 +2,10 @@
 
 本文记录阶段 3 的实现边界。协议真值源（后端）：
 
-- 隐私：`backend/src/handlers/friends.rs`（`/friends/me/presence-settings`、
-  `/friends/me/read-receipt-settings`、`/friends/me/privacy-exceptions`、
-  `/friends/{uid}/presence-settings`、`/friends/{uid}/read-receipt-settings`）；
+- 隐私：`backend/src/handlers/friends.rs`（全局策略在 `/me/presence-settings`、
+  `/me/read-receipt-settings`、`/me/privacy-exceptions`；单个好友的覆盖值在
+  `/friends/{uid}/presence-settings`、`/friends/{uid}/read-receipt-settings`。
+  注意 `/friends/me/...` 会被路由当成 `{uid}` 解析而 400，不要用）；
 - 拉黑：`backend/src/handlers/blocks.rs`；
 - 通知：`backend/src/handlers/notification_preferences.rs`（`/users/me/notification-settings`、
   `/users/me/notification-exceptions`）、`backend/src/handlers/groups.rs`
