@@ -23,6 +23,8 @@ import androidx.window.embedding.ActivityEmbeddingController
 import androidx.core.content.FileProvider
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -1515,11 +1517,18 @@ internal fun ChatScreen(
                             .padding(
                                 top = if (grouping && sameSenderWithPrevious) 0.dp else 6.dp,
                             )
-                            .animateItem()
                         // 未读分隔线：进入会话时按服务端已读位置取一次，阅读过程中固定不动。
                         val showUnreadDivider = item is ChatItem.Server &&
                             item.message.id == uiState.unreadDividerBeforeId
-                        Column {
+                        // item 动画必须挂在 item 根节点上，挂在气泡上不生效（LazyColumn 只认
+                        // 根节点的 parent data）。新消息淡入 + 已有消息位移都靠这一处。
+                        Column(
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = tween(durationMillis = 180),
+                                fadeOutSpec = tween(durationMillis = 120),
+                                placementSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                            ),
+                        ) {
                             if (showUnreadDivider) UnreadDivider()
                         when (item) {
                             is ChatItem.Server -> if (item.message.messageType == "system") {
