@@ -76,6 +76,21 @@ object ChatNotifications {
         return senderName?.takeIf { it.isNotBlank() }
     }
 
+    /**
+     * 这条消息有没有「提到我」：@了我，或者引用（回复）的是我发的消息。
+     *
+     * 通知正文据此换成「XXX 提到了你：…」，让被点名的消息一眼能看出来。
+     */
+    fun mentionsMe(
+        mentionUids: List<Int>,
+        replyToSenderUid: Int?,
+        myUid: Int?,
+    ): Boolean {
+        if (myUid == null) return false
+        if (myUid in mentionUids) return true
+        return replyToSenderUid == myUid
+    }
+
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(

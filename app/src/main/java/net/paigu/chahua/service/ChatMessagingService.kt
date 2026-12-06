@@ -99,10 +99,25 @@ class ChatMessagingService : Service() {
 
     /** 按群聊/话题分别推送：同一群聊或话题只保留一条通知，内容为 "user：message"。 */
     private fun notifyNewMessage(msg: MessageDto) {
+        val myUid = AppGraph.session.snapshot().me?.uid
+        // 自己发的消息（比如后台重试补发）不推给自己。
+        if (myUid != null && msg.sender.uid == myUid) return
         val sender = msg.sender.name?.takeIf { it.isNotBlank() }
             ?: getString(R.string.message_sender_unknown)
         val title = resolveTitle(msg)
-        val content = getString(R.string.message_sender_format, sender, previewText(msg))
+        val preview = previewText(msg)
+        // 被 @ 或被引用时换个说法，让「跟我有关」的消息在通知栏里一眼可见。
+        val content = if (
+            ChatNotifications.mentionsMe(
+                mentionUids = msg.mentions.map { it.uid },
+                replyToSenderUid = msg.replyToMessage?.sender?.uid,
+                myUid = myUid,
+            )
+        ) {
+            getString(R.string.notification_mention_you, sender, preview)
+        } else {
+            getString(R.string.message_sender_format, sender, preview)
+        }
         val avatarUrl = resolveAvatarUrl(msg)
         if (avatarUrl == null) {
             postMessageNotification(msg, title, content, null)

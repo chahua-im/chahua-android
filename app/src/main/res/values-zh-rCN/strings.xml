@@ -523,6 +523,7 @@
     <string name="time_format_date">M月d日 HH:mm</string>
     <string name="message_sender_format">%1$s：%2$s</string>
     <string name="message_sender_unknown">用户</string>
+    <string name="notification_mention_you">%1$s 提到了你：%2$s</string>
 
     <string name="service_running">消息服务运行中</string>
 
