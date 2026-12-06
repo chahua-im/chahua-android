@@ -98,9 +98,15 @@ class ChatEngine(
     @Volatile
     private var stopped = true
 
-    /** 应用是否在前台（影响心跳里上报的 state）。 */
+    /**
+     * 应用是否在前台（影响心跳里上报的 state 与后台通知的触发条件）。
+     *
+     * 默认 false：进程可能是被后台服务拉起的（划卡后重启、开机自启、闹钟兜底），
+     * 这种情况下没有 Activity，`ProcessLifecycleOwner` 不会回调 onStart；默认 true
+     * 会让 ChatMessagingService 误判「应用在前台」，后台消息就不发通知了。
+     */
     @Volatile
-    var appActive: Boolean = true
+    var appActive: Boolean = false
 
     /** 连接建立（含重连成功）后触发的回调（用于刷新会话列表元数据）。 */
     @Volatile
