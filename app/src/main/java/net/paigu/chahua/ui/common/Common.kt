@@ -187,8 +187,13 @@ fun messagePreviewWithSender(
     if (summary?.title != null) {
         return stringResource(R.string.message_sender_format, sender, stringResource(R.string.chat_link_preview_share) + summary.title)
     }
-    val text = messagePreviewText(preview.message, preview.messageType)
-    return stringResource(R.string.message_sender_format, sender, text)
+    // 预览里也要把 @[uid:N] 还原成 @用户名，否则列表上会看到一串协议 token。
+    val text = renderMentionsAsText(preview.message, preview.mentions)
+    return stringResource(
+        R.string.message_sender_format,
+        sender,
+        messagePreviewText(text, preview.messageType),
+    )
 }
 
 private val mentionTokenRegex = Regex("@\\[uid:(\\d+)\\]")

@@ -18,6 +18,7 @@ import net.paigu.chahua.R
 import net.paigu.chahua.core.AppGraph
 import net.paigu.chahua.data.AppLog
 import net.paigu.chahua.data.models.MessageDto
+import net.paigu.chahua.ui.common.renderMentionsAsText
 
 /**
  * 后台消息收发服务（前台 Service）：
@@ -166,7 +167,8 @@ class ChatMessagingService : Service() {
     }
 
     private fun previewText(msg: MessageDto): String {
-        if (!msg.message.isNullOrBlank()) return msg.message
+        // 通知正文同样要还原 @用户名，不能把 @[uid:N] 直接甩给用户。
+        if (!msg.message.isNullOrBlank()) return renderMentionsAsText(msg.message, msg.mentions)
         if (!msg.sticker?.emoji.isNullOrBlank()) return msg.sticker!!.emoji
         return when (msg.messageType) {
             "image" -> getString(R.string.chat_image)
