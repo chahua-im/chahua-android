@@ -864,7 +864,13 @@ internal fun ChatScreen(
     }
 
     LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty() && uiState.scrollToMessageId == null && nearBottom) {
+        // 定位到未读位置之前不要吸底：首屏只有最近一页时吸底会把用户直接带到最新消息处，
+        // 之后 scrollToMessageId 再滚回去，看起来就像「定位失败」。
+        if (messages.isNotEmpty() &&
+            uiState.scrollToMessageId == null &&
+            !uiState.initialScrollPending &&
+            nearBottom
+        ) {
             listState.scrollToItem(0)
         }
     }

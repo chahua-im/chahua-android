@@ -73,6 +73,14 @@ data class ChatUiState(
     val threadReplyCount: Long = 0,
     val title: String = "",
     val scrollToMessageId: String? = null,
+    /**
+     * 进入会话后还有一次「定位到未读位置」没完成。
+     *
+     * 定位目标要等 [resolveInitialScrollTarget] 拉完未读页才确定，这段空窗期里
+     * 首屏消息会不断变化；如果照常吸底，会把用户直接带到最新消息处，
+     * 随后的定位看起来就像没生效。
+     */
+    val initialScrollPending: Boolean = false,
     val myRole: String? = null,
     val isDm: Boolean = false,
     val peer: MemberSummaryDto? = null,
