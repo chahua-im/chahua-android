@@ -98,6 +98,7 @@ import net.paigu.chahua.ui.common.EmptyState
 import net.paigu.chahua.ui.common.UserAvatar
 import net.paigu.chahua.ui.common.UserProfileDialog
 import net.paigu.chahua.ui.common.formatListTime
+import net.paigu.chahua.ui.common.formatUnreadCount
 import net.paigu.chahua.ui.common.messagePreviewText
 import net.paigu.chahua.ui.common.messagePreviewWithSender
 import net.paigu.chahua.ui.group.GroupInfoActivity
@@ -339,7 +340,7 @@ fun ChatListScreen(
                                             .align(Alignment.TopEnd)
                                             .offset(x = 12.dp, y = (-9).dp),
                                     ) {
-                                        Text(if (unread > 99) "99+" else unread.toString())
+                                        Text(formatUnreadCount(unread))
                                     }
                                 } else if (friendRequestOnly) {
                                     Box(
@@ -889,7 +890,7 @@ internal fun ConversationRow(
             Spacer(modifier = Modifier.height(4.dp))
             if (unreadCount > 0) {
                 Badge {
-                    Text(if (unreadCount > 99) "99+" else unreadCount.toString())
+                    Text(formatUnreadCount(unreadCount))
                 }
             }
         }
@@ -959,7 +960,7 @@ private fun ThreadItem(thread: ThreadDto, onClick: () -> Unit) {
             Spacer(modifier = Modifier.height(4.dp))
             if (thread.unreadCount > 0) {
                 Badge {
-                    Text(thread.unreadCount.toString())
+                    Text(formatUnreadCount(thread.unreadCount))
                 }
             }
         }
