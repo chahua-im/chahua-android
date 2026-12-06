@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +52,7 @@ import net.paigu.chahua.ui.common.formatTime
 import net.paigu.chahua.ui.common.renderMentionsAsText
 import net.paigu.chahua.ui.common.UserAvatar
 import net.paigu.chahua.ui.theme.ChahuaTheme
+import net.paigu.chahua.ui.theme.setUpEdgeToEdge
 
 /**
  * 转发记录（聊天记录）只读页：展示一条合并转发里的全部原始消息。
@@ -96,7 +96,7 @@ class ForwardedRecordsActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        setUpEdgeToEdge()
         val savedMessageId = intent.getStringExtra(EXTRA_SAVED_MESSAGE_ID)
         val chatId = intent.getStringExtra(EXTRA_CHAT_ID)
         val messageId = intent.getStringExtra(EXTRA_MESSAGE_ID)

@@ -8,7 +8,6 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -52,6 +51,7 @@ import net.paigu.chahua.ui.theme.ChahuaTheme
 import net.paigu.chahua.ui.theme.GreenDark
 import net.paigu.chahua.ui.theme.GreenLight
 import net.paigu.chahua.ui.theme.Typography
+import net.paigu.chahua.ui.theme.setUpEdgeToEdge
 import kotlinx.coroutines.launch
 
 /**
@@ -88,7 +88,7 @@ class SplashActivity : ComponentActivity() {
             lifecycleScope.launch { navigateToNext() }
             return
         }
-        enableEdgeToEdge()
+        setUpEdgeToEdge()
         setContent {
             ChahuaTheme {
                 SplashScreen(onFinished = ::navigateToNext)

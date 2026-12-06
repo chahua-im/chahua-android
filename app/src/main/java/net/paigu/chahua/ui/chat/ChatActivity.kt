@@ -16,7 +16,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -220,6 +219,7 @@ import net.paigu.chahua.ui.media.MediaSaver
 import net.paigu.chahua.ui.theme.ChahuaTheme
 import net.paigu.chahua.data.ImageCompressor
 import net.paigu.chahua.ui.theme.LocalAppSettings
+import net.paigu.chahua.ui.theme.setUpEdgeToEdge
 import java.io.File
 import java.nio.ByteBuffer
 import java.time.Duration
@@ -314,7 +314,7 @@ class ChatActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        setUpEdgeToEdge()
         val chatId = intent.getStringExtra(EXTRA_CHAT_ID) ?: run {
             finish()
             return
