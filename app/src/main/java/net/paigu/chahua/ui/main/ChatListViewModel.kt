@@ -140,7 +140,7 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
 
         if (restoredAccountKey != key) {
             restoredAccountKey = key
-            val cached = runCatching { AppGraph.chatListCache.loadChats(key) }.getOrNull()
+            val cached = runCatching { AppGraph.localCache.loadChats(key) }.getOrNull()
             if (cached != null) {
                 if (store.chats.value.isEmpty() && cached.chats.isNotEmpty()) {
                     store.setChats(cached.chats)
@@ -153,10 +153,29 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
-        val archived = runCatching { AppGraph.chatListCache.loadArchived(key) }.getOrNull()
+        val archived = runCatching { AppGraph.localCache.loadArchived(key) }.getOrNull()
         if (archived != null) {
             if (_archivedChats.value.isEmpty()) _archivedChats.value = archived.chats
             if (_archivedThreads.value.isEmpty()) _archivedThreads.value = archived.threads
+        }
+
+        val friends = runCatching { AppGraph.localCache.loadFriends(key) }.getOrNull()
+        if (friends != null) {
+            if (_friends.value.isEmpty()) _friends.value = friends.friends
+            if (_pendingCount.value == 0L) _pendingCount.value = friends.pendingCount
+        }
+        val requests = runCatching { AppGraph.localCache.loadFriendRequests(key) }.getOrNull()
+        if (requests != null) {
+            if (_requests.value.isEmpty()) _requests.value = requests.requests
+        }
+        val latestPending = when {
+            friends == null -> requests?.pendingCount
+            requests == null -> friends.pendingCount
+            requests.savedAt >= friends.savedAt -> requests.pendingCount
+            else -> friends.pendingCount
+        }
+        if (latestPending != null && _pendingCount.value == 0L) {
+            _pendingCount.value = latestPending
         }
     }
 
@@ -173,6 +192,9 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
                 .onSuccess {
                     _error.value = null
                     ChatListSyncClock.markChats(key)
+                    runCatching {
+                        AppGraph.localCache.saveChats(key, store.chats.value, store.threads.value)
+                    }
                 }
                 .onFailure { _error.value = it.message }
             _loading.value = false
@@ -192,6 +214,9 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
                 .onSuccess {
                     _error.value = null
                     ChatListSyncClock.markThreads(key)
+                    runCatching {
+                        AppGraph.localCache.saveChats(key, store.chats.value, store.threads.value)
+                    }
                 }
                 .onFailure { _error.value = it.message }
             _loading.value = false
@@ -221,7 +246,12 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
                     ChatListSyncClock.markThreads(key)
                 }
             }
-                .onSuccess { _error.value = null }
+                .onSuccess {
+                    _error.value = null
+                    runCatching {
+                        AppGraph.localCache.saveChats(key, store.chats.value, store.threads.value)
+                    }
+                }
                 .onFailure { _error.value = it.message }
             _loading.value = false
         }
@@ -241,7 +271,7 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
             }.onSuccess {
                 ChatListSyncClock.markArchived(key)
                 runCatching {
-                    AppGraph.chatListCache.saveArchived(
+                    AppGraph.localCache.saveArchived(
                         key,
                         _archivedChats.value,
                         _archivedThreads.value,
@@ -254,7 +284,7 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
     // ---- 好友 ----
 
     /** 加载好友列表与待处理请求数。 */
-    fun loadFriends() {
+    fun loadFriends(force: Boolean = false) {
         if (_friendsLoading.value) return
         viewModelScope.launch {
             _friendsLoading.value = true
@@ -262,6 +292,10 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
             // 好友页按“全部”页的会话样式展示（最后一条消息、时间、未读），
             // 只有会话列表不在新鲜度窗口内才补一次请求：切标签不再重复拉。
             val accountKey = AppGraph.messageCacheAccount()
+            if (!force && _friends.value.isNotEmpty() && ChatListSyncClock.friendsFresh(accountKey)) {
+                _friendsLoading.value = false
+                return@launch
+            }
             if (!ChatListSyncClock.chatsFresh(accountKey)) {
                 runCatching { store.setChats(api.chats(limit = 100).chats) }
                     .onSuccess { ChatListSyncClock.markChats(accountKey) }
@@ -274,6 +308,10 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
                 .onSuccess { (list, count) ->
                     _friends.value = list
                     _pendingCount.value = count
+                    ChatListSyncClock.markFriends(accountKey)
+                    runCatching {
+                        AppGraph.localCache.saveFriends(accountKey, list, count)
+                    }
                 }
                 .onFailure {
                     _friendsError.value = it.message
@@ -283,11 +321,16 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
     }
 
     /** 加载好友请求历史（双向）。 */
-    fun loadFriendRequests() {
+    fun loadFriendRequests(force: Boolean = false) {
         if (_requestsLoading.value) return
         viewModelScope.launch {
             _requestsLoading.value = true
             _friendsError.value = null
+            val accountKey = AppGraph.messageCacheAccount()
+            if (!force && _requests.value.isNotEmpty() && ChatListSyncClock.requestsFresh(accountKey)) {
+                _requestsLoading.value = false
+                return@launch
+            }
             runCatching {
                 val requestsResp = api.friendRequests()
                 val countResp = api.pendingFriendRequestCount()
@@ -296,6 +339,10 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
                 .onSuccess { (list, count) ->
                     _requests.value = list
                     _pendingCount.value = count
+                    ChatListSyncClock.markRequests(accountKey)
+                    runCatching {
+                        AppGraph.localCache.saveFriendRequests(accountKey, list, count)
+                    }
                 }
                 .onFailure {
                     _friendsError.value = it.message
@@ -312,6 +359,14 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
             runCatching { api.acceptFriendRequest(requestId) }
                 .onSuccess {
                     updateRequestAfterDecision(requestId, "accepted")
+                    val accountKey = AppGraph.messageCacheAccount()
+                    runCatching {
+                        AppGraph.localCache.saveFriendRequests(
+                            accountKey,
+                            _requests.value,
+                            _pendingCount.value,
+                        )
+                    }
                     refreshPendingCount()
                 }
                 .onFailure {
@@ -329,6 +384,14 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
             runCatching { api.rejectFriendRequest(requestId) }
                 .onSuccess {
                     updateRequestAfterDecision(requestId, "rejected")
+                    val accountKey = AppGraph.messageCacheAccount()
+                    runCatching {
+                        AppGraph.localCache.saveFriendRequests(
+                            accountKey,
+                            _requests.value,
+                            _pendingCount.value,
+                        )
+                    }
                     refreshPendingCount()
                 }
                 .onFailure {
@@ -380,7 +443,15 @@ class ChatListViewModel(application: Application) : AndroidViewModel(application
     fun refreshPendingCount() {
         viewModelScope.launch {
             runCatching { api.pendingFriendRequestCount() }
-                .onSuccess { _pendingCount.value = it.pendingIncomingCount }
+                .onSuccess {
+                    _pendingCount.value = it.pendingIncomingCount
+                    runCatching {
+                        AppGraph.localCache.savePendingCount(
+                            AppGraph.messageCacheAccount(),
+                            it.pendingIncomingCount,
+                        )
+                    }
+                }
         }
     }
 

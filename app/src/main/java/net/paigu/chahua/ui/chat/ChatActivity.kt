@@ -212,6 +212,7 @@ import net.paigu.chahua.ui.chat.components.VoicePhase
 import net.paigu.chahua.ui.chat.components.VoicePlaybackBar
 import net.paigu.chahua.ui.chat.components.VoiceRecorderRef
 import net.paigu.chahua.ui.chat.components.VoiceRecordingPanel
+import net.paigu.chahua.ui.chat.components.VideoPlayback
 import net.paigu.chahua.ui.chat.components.chatItemKey
 import net.paigu.chahua.ui.group.GroupInfoActivity
 import net.paigu.chahua.ui.invite.InviteRedeemActivity
@@ -232,6 +233,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -440,10 +442,17 @@ internal fun ChatScreen(
     /** 从引用预览跳走前的落点：下箭头优先回到这里（PWA 的三级优先）。 */
     var returnTarget by remember { mutableStateOf<String?>(null) }
 
+    var videoResumed by remember { mutableStateOf(false) }
+
     // 会话页可见时收到的新消息直接算已读（不可见时保留未读红点）。
     LifecycleResumeEffect(Unit) {
         viewModel.setVisible(true)
-        onPauseOrDispose { viewModel.setVisible(false) }
+        videoResumed = true
+        onPauseOrDispose {
+            viewModel.setVisible(false)
+            videoResumed = false
+            VideoPlayback.setInlineVisible(context, null)
+        }
     }
 
     // 多选模式下返回键先退出多选，而不是直接离开会话。
@@ -978,6 +987,8 @@ internal fun ChatScreen(
                 // 计费网络下是否自动缓存由设置决定（默认允许）。
                 if (!videoPrecacheOnMetered && isMeteredNetwork(context)) return@collect
                 videos.forEach { (url, size, fileName) ->
+                    // 正在内嵌播放的视频已经由播放器的 CacheDataSource 边播边写，不能同时再起一路下载。
+                    if (VideoPlayback.state.value.url == url) return@forEach
                     // 超过 100MB 的视频不自动缓存，交给用户手动点开（体积未知时按可缓存处理）。
                     if (size <= MAX_AUTO_PRECACHE_BYTES) {
                         VideoCache.preCache(
@@ -989,6 +1000,39 @@ internal fun ChatScreen(
                     }
                 }
             }
+    }
+    // 静音内嵌自动播放：选可见区域内最靠近屏幕中心的那条视频（同一时刻只有一个），
+    // 不要求先完整缓存；离开前台或滚出可见区域立即暂停。
+    LaunchedEffect(listState, videoResumed) {
+        if (!videoResumed) {
+            VideoPlayback.setInlineVisible(context, null)
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val viewportCenter = (info.viewportStartOffset + info.viewportEndOffset) / 2
+            info.visibleItemsInfo
+                .asSequence()
+                .filter { it.size > 0 }
+                .mapNotNull { visible ->
+                    val message = (
+                        currentMessages.getOrNull(currentMessages.lastIndex - visible.index)
+                            as? ChatItem.Server
+                        )?.message
+                    val video = message?.attachments
+                        ?.firstOrNull { it.kind.startsWith("video") }
+                        ?: return@mapNotNull null
+                    val itemCenter = visible.offset + visible.size / 2
+                    video.url to kotlin.math.abs(itemCenter - viewportCenter)
+                }
+                .minByOrNull { it.second }
+                ?.first
+        }
+            .distinctUntilChanged()
+            .collect { url -> VideoPlayback.setInlineVisible(context, url) }
+    }
+    DisposableEffect(Unit) {
+        onDispose { VideoPlayback.setInlineVisible(context, null) }
     }
     // 语音预缓存：进入聊天页后把当前时间线里已经加载出来的语音加入后台缓存，
     // 不做计费网络限制；再次进入或加载更多消息时会继续补缺。
