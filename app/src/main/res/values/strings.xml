@@ -83,7 +83,17 @@
     <string name="settings_cache_total">Storage used</string>
     <string name="settings_cache_images">Chat images</string>
     <string name="settings_cache_stable_images">Stickers &amp; avatars (unlimited)</string>
+    <string name="settings_cache_video">Video cache</string>
     <string name="settings_cache_other">Other cache</string>
+    <string name="settings_cache_limits_title">Cache limits</string>
+    <string name="settings_cache_unlimited_note">Stickers and avatars use a separate cache with no app-level limit and do not count against these limits.</string>
+    <string name="settings_cache_limit_chat_images">Chat image cache limit</string>
+    <string name="settings_cache_limit_video">Video cache limit</string>
+    <string name="settings_cache_limit_usage">%1$s used · Limit %2$d MB</string>
+    <string name="settings_cache_limit_dialog_desc">Enter a whole number from %1$d to %2$d (MB). Lowering the limit trims the cache immediately.</string>
+    <string name="settings_cache_limit_unit">Limit (MB)</string>
+    <string name="settings_cache_limit_invalid">Enter a whole number from %1$d to %2$d</string>
+    <string name="settings_cache_limit_apply_failed">Failed to apply cache limit: %1$s</string>
     <string name="settings_cache_clear">Clear cache</string>
     <string name="settings_cache_clear_confirm_title">Clear cache</string>
     <string name="settings_cache_clear_confirm">Clear all cached data? Images may load slower for a while.</string>

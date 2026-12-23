@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import net.paigu.chahua.data.ApiClient
+import net.paigu.chahua.data.CacheLimits
 import net.paigu.chahua.data.ChatApi
 import net.paigu.chahua.data.ChatEngine
 import net.paigu.chahua.data.ChatStore
@@ -50,7 +51,6 @@ object AppGraph {
     /** 沿用 Coil 在 Android 上的默认缓存目录，升级后仍可复用已有普通图片缓存。 */
     private const val CHAT_IMAGE_CACHE_DIR = "coil3_disk_cache"
     private const val STABLE_IMAGE_CACHE_DIR = "stable_image_cache"
-    private const val DEFAULT_CHAT_IMAGE_CACHE_BYTES = 256L * 1024 * 1024
 
     lateinit var app: Application
         private set
@@ -103,10 +103,15 @@ object AppGraph {
         store.currentUid = { session.snapshot().me?.uid ?: -1 }
         syncManager = SyncManager(api, store)
         engine.onConnected = { scope.launch { syncManager.syncAll() } }
+        val initialSettings = settings.snapshot()
         imageLoader = buildImageLoader(
             application,
             session,
-            buildDiskCache(application, CHAT_IMAGE_CACHE_DIR, DEFAULT_CHAT_IMAGE_CACHE_BYTES),
+            buildDiskCache(
+                application,
+                CHAT_IMAGE_CACHE_DIR,
+                CacheLimits.bytesFromMb(initialSettings.chatImageCacheLimitMb),
+            ),
         )
         _chatImageLoader.value = imageLoader
         stableImageLoader = buildImageLoader(
@@ -120,6 +125,7 @@ object AppGraph {
             context = application,
             userAgent = application.getString(R.string.x_user_agent),
             headersFor = session::authHeadersFor,
+            maxCacheBytes = CacheLimits.bytesFromMb(initialSettings.videoCacheLimitMb),
         )
     }
 
@@ -147,6 +153,29 @@ object AppGraph {
     fun imageLoaderFor(group: ImageCacheGroup): ImageLoader = when (group) {
         ImageCacheGroup.GENERAL -> imageLoader
         ImageCacheGroup.STABLE -> stableImageLoader
+    }
+
+    /**
+     * 聊天图片缓存上限变更后调用：关闭旧缓存（释放 journal 锁），按新上限在同一目录重建
+     * ImageLoader，并通过 [chatImageLoader] 通知 Compose 换用新实例。
+     */
+    @Synchronized
+    fun applyChatImageCacheLimit() {
+        val newLimitBytes = CacheLimits.bytesFromMb(settings.snapshot().chatImageCacheLimitMb)
+        val previous = imageLoader
+        previous.memoryCache?.clear()
+        previous.diskCache?.shutdown()
+        imageLoader = buildImageLoader(
+            app,
+            session,
+            buildDiskCache(app, CHAT_IMAGE_CACHE_DIR, newLimitBytes),
+        )
+        _chatImageLoader.value = imageLoader
+    }
+
+    /** 视频缓存上限变更后调用，保留已有缓存数据并按新上限重新打开 SimpleCache。 */
+    fun applyVideoCacheLimit() {
+        VideoCache.setMaxCacheBytes(CacheLimits.bytesFromMb(settings.snapshot().videoCacheLimitMb))
     }
 
     fun stopMessaging(context: Context) {

@@ -54,8 +54,8 @@ sealed interface VideoCacheState {
  */
 object VideoCache {
 
-    /** 缓存上限：512MB。 */
-    private const val MAX_CACHE_BYTES = 512L * 1024 * 1024
+    /** 默认缓存上限：512MB；用户可在设置中调整。 */
+    private const val DEFAULT_MAX_CACHE_BYTES = 512L * 1024 * 1024
 
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val READ_TIMEOUT_MS = 30_000
@@ -69,6 +69,12 @@ object VideoCache {
 
     @Volatile
     private var cache: SimpleCache? = null
+
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var maxCacheBytes: Long = DEFAULT_MAX_CACHE_BYTES
 
     private var userAgent: String = "chahua-android"
 
@@ -87,7 +93,10 @@ object VideoCache {
         context: Context,
         userAgent: String,
         headersFor: (String) -> Map<String, String>,
+        maxCacheBytes: Long = DEFAULT_MAX_CACHE_BYTES,
     ) {
+        appContext = context.applicationContext
+        this.maxCacheBytes = maxCacheBytes.coerceAtLeast(1L)
         this.userAgent = userAgent
         this.headersFor = headersFor
         open(context)
@@ -98,9 +107,31 @@ object VideoCache {
         val dir = File(context.cacheDir, "video_cache")
         cache = SimpleCache(
             dir,
-            LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES),
+            LeastRecentlyUsedCacheEvictor(maxCacheBytes),
             StandaloneDatabaseProvider(context),
         )
+    }
+
+    /** 当前视频缓存占用的字节数。 */
+    fun cacheSpace(): Long = runCatching { cache?.cacheSpace ?: 0L }.getOrDefault(0L)
+
+    /**
+     * 修改视频缓存上限：保留已缓存的数据，释放旧 [SimpleCache] 后按新上限重新打开。
+     * 调小时由新的 LRU 淘汰器在初始化时收缩；正在预缓存的任务会被取消，稍后可重新触发。
+     */
+    @Synchronized
+    fun setMaxCacheBytes(newMaxBytes: Long) {
+        val normalized = newMaxBytes.coerceAtLeast(1L)
+        if (normalized == maxCacheBytes) return
+        maxCacheBytes = normalized
+        val context = appContext ?: return
+        val closing = cache ?: return
+        jobs.values.forEach { it.cancel() }
+        jobs.clear()
+        _states.value = emptyMap()
+        cache = null
+        runCatching { closing.release() }
+        open(context)
     }
 
     /**

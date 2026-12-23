@@ -6,6 +6,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.CoroutineScope
@@ -99,6 +100,10 @@ data class AppSettings(
     val stickerPrecacheEnabled: Boolean = true,
     /** 计费网络下也自动预缓存表情包；默认关闭以省流量。 */
     val stickerPrecacheOnMetered: Boolean = false,
+    /** 普通聊天图片缓存上限（MB），不含表情包与头像的独立无上限缓存。 */
+    val chatImageCacheLimitMb: Int = CacheLimits.DEFAULT_CHAT_IMAGE_MB,
+    /** 视频缓存上限（MB）。 */
+    val videoCacheLimitMb: Int = CacheLimits.DEFAULT_VIDEO_MB,
     val developerEnabled: Boolean = false,
     val showUidInChat: Boolean = false,
     val showLatency: Boolean = false,
@@ -140,6 +145,8 @@ class SettingsManager(context: Context) {
         val VIDEO_PRECACHE_ON_METERED = booleanPreferencesKey("video_precache_on_metered")
         val STICKER_PRECACHE_ENABLED = booleanPreferencesKey("sticker_precache_enabled")
         val STICKER_PRECACHE_ON_METERED = booleanPreferencesKey("sticker_precache_on_metered")
+        val CHAT_IMAGE_CACHE_LIMIT_MB = intPreferencesKey("chat_image_cache_limit_mb")
+        val VIDEO_CACHE_LIMIT_MB = intPreferencesKey("video_cache_limit_mb")
         val DEVELOPER_ENABLED = booleanPreferencesKey("developer_enabled")
         val SHOW_UID_IN_CHAT = booleanPreferencesKey("show_uid_in_chat")
         val SHOW_LATENCY = booleanPreferencesKey("show_latency")
@@ -180,6 +187,12 @@ class SettingsManager(context: Context) {
             videoPrecacheOnMetered = p[Keys.VIDEO_PRECACHE_ON_METERED] ?: true,
             stickerPrecacheEnabled = p[Keys.STICKER_PRECACHE_ENABLED] ?: true,
             stickerPrecacheOnMetered = p[Keys.STICKER_PRECACHE_ON_METERED] ?: false,
+            chatImageCacheLimitMb = CacheLimits.normalizeMb(
+                p[Keys.CHAT_IMAGE_CACHE_LIMIT_MB] ?: CacheLimits.DEFAULT_CHAT_IMAGE_MB,
+            ),
+            videoCacheLimitMb = CacheLimits.normalizeMb(
+                p[Keys.VIDEO_CACHE_LIMIT_MB] ?: CacheLimits.DEFAULT_VIDEO_MB,
+            ),
             developerEnabled = p[Keys.DEVELOPER_ENABLED] ?: false,
             showUidInChat = p[Keys.SHOW_UID_IN_CHAT] ?: false,
             showLatency = p[Keys.SHOW_LATENCY] ?: false,
@@ -328,6 +341,18 @@ class SettingsManager(context: Context) {
     suspend fun setStickerPrecacheOnMetered(enabled: Boolean) {
         prefs.edit { it[Keys.STICKER_PRECACHE_ON_METERED] = enabled }
         snapshot = snapshot.copy(stickerPrecacheOnMetered = enabled)
+    }
+
+    suspend fun setChatImageCacheLimitMb(limitMb: Int) {
+        val normalized = CacheLimits.normalizeMb(limitMb)
+        prefs.edit { it[Keys.CHAT_IMAGE_CACHE_LIMIT_MB] = normalized }
+        snapshot = snapshot.copy(chatImageCacheLimitMb = normalized)
+    }
+
+    suspend fun setVideoCacheLimitMb(limitMb: Int) {
+        val normalized = CacheLimits.normalizeMb(limitMb)
+        prefs.edit { it[Keys.VIDEO_CACHE_LIMIT_MB] = normalized }
+        snapshot = snapshot.copy(videoCacheLimitMb = normalized)
     }
 
     suspend fun setDeveloperEnabled(enabled: Boolean) {

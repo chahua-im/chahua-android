@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import net.paigu.chahua.core.AppGraph
 import net.paigu.chahua.core.BatteryOptimization
 import net.paigu.chahua.R
+import net.paigu.chahua.data.CacheLimits
 import net.paigu.chahua.data.UpdateChecker
 import net.paigu.chahua.data.VideoCache
 import net.paigu.chahua.data.VideoThumbnail
@@ -26,6 +27,7 @@ data class CacheUiState(
     val totalBytes: Long = 0,
     val chatImageBytes: Long = 0,
     val stableImageBytes: Long = 0,
+    val videoBytes: Long = 0,
     val computing: Boolean = false,
     val clearing: Boolean = false,
     val message: String? = null,
@@ -354,10 +356,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             val total = folderSize(app.cacheDir)
             val chatImages = AppGraph.imageLoader.diskCache?.size ?: 0L
             val stableImages = AppGraph.stableImageLoader.diskCache?.size ?: 0L
+            val video = VideoCache.cacheSpace()
             _cacheState.value = _cacheState.value.copy(
                 totalBytes = total,
                 chatImageBytes = chatImages,
                 stableImageBytes = stableImages,
+                videoBytes = video,
                 computing = false,
             )
         }
@@ -391,6 +395,40 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun dismissCacheMessage() {
         _cacheState.value = _cacheState.value.copy(message = null)
+    }
+
+    /** 保存并立即应用聊天图片缓存上限（MB）。 */
+    fun setChatImageCacheLimitMb(limitMb: Int) {
+        val normalized = CacheLimits.normalizeMb(limitMb)
+        viewModelScope.launch {
+            runCatching {
+                AppGraph.settings.setChatImageCacheLimitMb(normalized)
+                withContext(Dispatchers.IO) { AppGraph.applyChatImageCacheLimit() }
+            }.onSuccess {
+                loadCacheSize()
+            }.onFailure {
+                _cacheState.value = _cacheState.value.copy(
+                    message = getString(R.string.settings_cache_limit_apply_failed, it.message),
+                )
+            }
+        }
+    }
+
+    /** 保存并立即应用视频缓存上限（MB）。 */
+    fun setVideoCacheLimitMb(limitMb: Int) {
+        val normalized = CacheLimits.normalizeMb(limitMb)
+        viewModelScope.launch {
+            runCatching {
+                AppGraph.settings.setVideoCacheLimitMb(normalized)
+                withContext(Dispatchers.IO) { AppGraph.applyVideoCacheLimit() }
+            }.onSuccess {
+                loadCacheSize()
+            }.onFailure {
+                _cacheState.value = _cacheState.value.copy(
+                    message = getString(R.string.settings_cache_limit_apply_failed, it.message),
+                )
+            }
+        }
     }
 
     fun logout() {

@@ -81,7 +81,17 @@
     <string name="settings_cache_total">占用空间</string>
     <string name="settings_cache_images">聊天图片缓存</string>
     <string name="settings_cache_stable_images">表情与头像缓存（无上限）</string>
+    <string name="settings_cache_video">视频缓存</string>
     <string name="settings_cache_other">其他缓存</string>
+    <string name="settings_cache_limits_title">缓存上限</string>
+    <string name="settings_cache_unlimited_note">表情包和头像使用独立缓存，应用不设上限，不占用这里的额度。</string>
+    <string name="settings_cache_limit_chat_images">聊天图片上限</string>
+    <string name="settings_cache_limit_video">视频上限</string>
+    <string name="settings_cache_limit_usage">已用 %1$s · 上限 %2$d MB</string>
+    <string name="settings_cache_limit_dialog_desc">请输入 %1$d–%2$d 的整数（MB）。调低上限会立即清理超出部分。</string>
+    <string name="settings_cache_limit_unit">上限（MB）</string>
+    <string name="settings_cache_limit_invalid">请输入 %1$d–%2$d 的整数</string>
+    <string name="settings_cache_limit_apply_failed">应用缓存上限失败：%1$s</string>
     <string name="settings_cache_clear">清除缓存</string>
     <string name="settings_cache_clear_confirm_title">清除缓存</string>
     <string name="settings_cache_clear_confirm">确定要清除所有缓存吗？之后图片加载可能会暂时变慢。</string>
