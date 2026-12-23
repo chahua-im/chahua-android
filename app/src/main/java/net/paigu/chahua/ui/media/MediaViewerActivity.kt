@@ -344,12 +344,13 @@ private fun MediaViewerScreen(
             val item = items[page]
             val saving = item.url in savingUrls
             if (item.kind.startsWith("video")) {
-                ExoVideoPlayer(
+                VideoViewerPlayer(
                     url = item.url,
                     onBack = onBack,
                     onSave = ::requestSave,
                     saving = saving,
                     hideControlsInitially = hideControls,
+                    isCurrent = page == pagerState.currentPage,
                 )
             } else {
                 ZoomableImage(

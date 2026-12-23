@@ -57,8 +57,8 @@ import net.paigu.chahua.ui.media.VideoCompressor
 import java.time.Instant
 import java.util.UUID
 
-/** 消息变化后多久写一次本地缓存（合并连续到达的消息，避免频繁 IO）。 */
-private const val CACHE_WRITE_DEBOUNCE_MS = 800L
+/** 进入会话 / 离线向前翻页时每次从数据库读取的消息条数。 */
+private const val LOCAL_MESSAGE_PAGE_SIZE = 50
 
 /** 单张图片的上传上限：超过就拒绝发送，避免把超大原图塞进对象存储。 */
 private const val MAX_IMAGE_BYTES = 20L * 1024 * 1024
@@ -171,8 +171,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private var mentionSearchJob: Job? = null
     /** 进入会话时读取本地消息缓存（首屏秒开 / 离线可读）。 */
     private var cacheLoadJob: Job? = null
-    /** 消息变化后防抖写入本地缓存。 */
-    private var cacheSaveJob: Job? = null
 
     /** `conversations.watchStates` 的调用方标识（页面销毁 / 切会话时释放）。 */
     private val watchStatesOwner = Any()
@@ -208,7 +206,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         speakingJob?.cancel()
         outboxJob?.cancel()
         cacheLoadJob?.cancel()
-        cacheSaveJob?.cancel()
         // 切换会话时丢弃上一个会话的已读状态与待发请求，避免串会话。
         readJob?.cancel()
         readJob = null
@@ -668,27 +665,25 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * 先用本地缓存渲染最近消息，再让网络加载覆盖窗口。
+     * 先用 SQLite 本地缓存渲染最近消息，再让网络加载合并进来。
      *
-     * 只在 store 里还没有该时间线时写入：网络返回得更快时缓存不会反向覆盖新数据。
-     * 同时启动防抖写盘，消息变化后最多 [CACHE_WRITE_DEBOUNCE_MS] 落盘一次。
+     * 只读不写：消息写穿由 AppGraph 的全局观察器负责，所以后台收到的新消息、
+     * 离开聊天页之后的变化也会落库；这里不再随 ViewModel 销毁丢失。
      */
     private fun hydrateMessageCache(chatId: String, threadId: String?) {
         val account = AppGraph.messageCacheAccount()
         cacheLoadJob = viewModelScope.launch {
-            val cached = AppGraph.messageCache.load(account, chatId, threadId)
+            val cached = AppGraph.localCache.loadRecentMessages(
+                account,
+                chatId,
+                threadId,
+                limit = 100,
+            )
             if (cached.isEmpty()) return@launch
             val timeline = AppGraph.store.timelineKey(chatId, threadId)
             if (!AppGraph.store.messages.value[timeline].isNullOrEmpty()) return@launch
             AppGraph.store.setMessages(chatId, threadId, cached)
             AppLog.d("ChatCache", "hydrated ${cached.size} cached messages for $timeline")
-        }
-        cacheSaveJob = viewModelScope.launch {
-            AppGraph.store.messagesFor(chatId, threadId).collectLatest { list ->
-                if (list.isEmpty()) return@collectLatest
-                delay(CACHE_WRITE_DEBOUNCE_MS)
-                AppGraph.messageCache.save(account, chatId, threadId, list)
-            }
         }
     }
 
@@ -706,7 +701,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 syncPage(chatId, threadId, max = 100) ?: api.messages(chatId = chatId, threadId = threadId, max = 100)
             }
                 .onSuccess { resp ->
-                    store.setMessages(chatId, threadId, resp.messages)
+                    // 与本地完整历史合并，而不是用最新一页覆盖掉缓存里更早的消息。
+                    store.appendMessages(chatId, threadId, resp.messages)
                     // 先取「第一条未读」再上报已读：markRead() 成功后会把本地未读数清零、
                     // 已读位置推到最新，顺序反过来时定位会随网络时序偶发失效。
                     val target = resolveInitialScrollTarget(chatId, threadId)
@@ -750,6 +746,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.loadingNewer) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(loadingNewer = true)
+            val cachedNewer = runCatching {
+                AppGraph.localCache.loadMessagesAfter(
+                    AppGraph.messageCacheAccount(),
+                    chatId,
+                    threadId,
+                    newest.createdAt.orEmpty(),
+                    newest.id,
+                    LOCAL_MESSAGE_PAGE_SIZE,
+                )
+            }.getOrDefault(emptyList())
+            if (cachedNewer.isNotEmpty()) {
+                store.appendMessages(chatId, threadId, cachedNewer)
+                _uiState.value = _uiState.value.copy(loadingNewer = false)
+                return@launch
+            }
             runCatching {
                 syncPage(chatId, threadId, after = newest.id, max = 50)
                     ?: api.messages(chatId = chatId, threadId = threadId, after = newest.id, max = 50)
@@ -776,6 +787,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.loadingOlder) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(loadingOlder = true)
+            val cachedOlder = runCatching {
+                AppGraph.localCache.loadMessagesBefore(
+                    AppGraph.messageCacheAccount(),
+                    chatId,
+                    threadId,
+                    oldest.createdAt.orEmpty(),
+                    oldest.id,
+                    LOCAL_MESSAGE_PAGE_SIZE,
+                )
+            }.getOrDefault(emptyList())
+            if (cachedOlder.isNotEmpty()) {
+                store.appendMessages(chatId, threadId, cachedOlder)
+                _uiState.value = _uiState.value.copy(loadingOlder = false)
+                return@launch
+            }
             runCatching {
                 syncPage(chatId, threadId, before = oldest.id, max = 50)
                     ?: api.messages(chatId = chatId, threadId = threadId, before = oldest.id, max = 50)
@@ -1766,7 +1792,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         cacheLoadJob?.cancel()
-        cacheSaveJob?.cancel()
         AppGraph.conversationWatches.unwatchStateScopes(watchStatesOwner)
         AppGraph.presence.unwatch(presenceOwner)
         // 离开会话时推进表态游标（PWA 同样在离开时 ack），失败保留游标下次重试。

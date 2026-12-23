@@ -26,11 +26,21 @@ object ChatListSyncClock {
     @Volatile
     private var archivedAt: Long = 0L
 
+    @Volatile
+    private var friendsAt: Long = 0L
+
+    @Volatile
+    private var requestsAt: Long = 0L
+
     fun chatsFresh(key: String): Boolean = fresh(key, chatsAt)
 
     fun threadsFresh(key: String): Boolean = fresh(key, threadsAt)
 
     fun archivedFresh(key: String): Boolean = fresh(key, archivedAt)
+
+    fun friendsFresh(key: String): Boolean = fresh(key, friendsAt)
+
+    fun requestsFresh(key: String): Boolean = fresh(key, requestsAt)
 
     /** 标记群聊列表刚同步过；[at] 用于从磁盘快照的 `savedAt` 续上新鲜度。 */
     @Synchronized
@@ -51,6 +61,18 @@ object ChatListSyncClock {
         archivedAt = at
     }
 
+    @Synchronized
+    fun markFriends(key: String, at: Long = System.currentTimeMillis()) {
+        switchAccount(key)
+        friendsAt = at
+    }
+
+    @Synchronized
+    fun markRequests(key: String, at: Long = System.currentTimeMillis()) {
+        switchAccount(key)
+        requestsAt = at
+    }
+
     /** 切号 / 登出 / 换服务器后重置，避免把上一个账号的新鲜度带过去。 */
     @Synchronized
     fun reset() {
@@ -58,6 +80,8 @@ object ChatListSyncClock {
         chatsAt = 0L
         threadsAt = 0L
         archivedAt = 0L
+        friendsAt = 0L
+        requestsAt = 0L
     }
 
     private fun switchAccount(key: String) {
@@ -66,6 +90,8 @@ object ChatListSyncClock {
             chatsAt = 0L
             threadsAt = 0L
             archivedAt = 0L
+            friendsAt = 0L
+            requestsAt = 0L
         }
     }
 

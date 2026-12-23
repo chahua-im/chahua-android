@@ -25,6 +25,7 @@ import net.paigu.chahua.data.UpdateChecker
 import net.paigu.chahua.data.VideoCache
 import net.paigu.chahua.data.VideoThumbnail
 import net.paigu.chahua.data.VoiceCache
+import net.paigu.chahua.ui.chat.components.VideoPlayback
 import java.io.File
 
 data class SettingsUiState(
@@ -115,8 +116,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             runCatching {
                 AppGraph.session.setServerUrl(url)
                 // 换后端：旧服务器的同步游标与缓存消息都不可复用。
-                runCatching { AppGraph.messageCache.clearAll() }
-                runCatching { AppGraph.chatListCache.clearAll() }
+                runCatching { AppGraph.localCache.clearAll() }
                 ChatListSyncClock.reset()
                 AppGraph.messageSync.reset(clearPersisted = true)
                 AppGraph.conversationWatches.reset()
@@ -446,8 +446,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             runCatching { AppGraph.session.removeServerUrl(url) }
                 .onSuccess {
                     if (wasActive) {
-                        runCatching { AppGraph.messageCache.clearAll() }
-                        runCatching { AppGraph.chatListCache.clearAll() }
+                        runCatching { AppGraph.localCache.clearAll() }
                         ChatListSyncClock.reset()
                         AppGraph.messageSync.reset(clearPersisted = true)
                         AppGraph.conversationWatches.reset()
@@ -493,6 +492,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun clearCache() {
         viewModelScope.launch {
             _cacheState.value = _cacheState.value.copy(clearing = true, message = null)
+            VideoPlayback.onCacheInvalidated()
             withContext(Dispatchers.IO) {
                 val app = getApplication<Application>()
                 // 视频缓存的索引在 databases/ 下：必须逐个删除资源（索引+分片一起清），
@@ -500,8 +500,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 VideoCache.clearAll()
                 VoiceCache.clearAll()
                 CacheCatalog.clear()
-                AppGraph.messageCache.clearAll()
-                AppGraph.chatListCache.clearAll()
+                AppGraph.localCache.clearAll()
                 ChatListSyncClock.reset()
                 AppGraph.imageLoader.diskCache?.clear()
                 AppGraph.imageLoader.memoryCache?.clear()
@@ -607,6 +606,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             runCatching {
                 AppGraph.settings.setVideoCacheLimitMb(normalized)
+                VideoPlayback.onCacheInvalidated()
                 withContext(Dispatchers.IO) { AppGraph.applyVideoCacheLimit() }
             }.onSuccess {
                 loadCacheSize()
@@ -641,8 +641,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             // 先退订推送再清会话（退订请求需要当前登录态），失败不影响退出。
             runCatching { AppGraph.pushRegistration.unregister() }
             val cacheAccount = AppGraph.messageCacheAccount()
-            runCatching { AppGraph.messageCache.clearAccount(cacheAccount) }
-            runCatching { AppGraph.chatListCache.clearAccount(cacheAccount) }
+            runCatching { AppGraph.localCache.clearAccount(cacheAccount) }
             ChatListSyncClock.reset()
             AppGraph.messageSync.reset(clearPersisted = true)
             AppGraph.conversationWatches.reset()

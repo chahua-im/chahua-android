@@ -22,5 +22,7 @@ class AppForegroundObserver : DefaultLifecycleObserver {
 
     override fun onStop(owner: LifecycleOwner) {
         AppGraph.engine.setAppState("inactive")
+        // 进程随时可能被回收：离开前台时把还没到防抖时间的聊天记录立刻落库。
+        AppGraph.scope.launch { AppGraph.flushMessageCache() }
     }
 }

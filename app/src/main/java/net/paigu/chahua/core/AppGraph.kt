@@ -18,7 +18,9 @@ import coil3.gif.GifDecoder
 import com.github.awxkee.avifcoil.decoder.HeifDecoder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,7 +45,8 @@ import net.paigu.chahua.data.SyncManager
 import net.paigu.chahua.data.UserAgentInterceptor
 import net.paigu.chahua.data.VideoCache
 import net.paigu.chahua.data.VoiceCache
-import net.paigu.chahua.data.local.MessageCacheStore
+import net.paigu.chahua.data.local.LocalCacheStore
+import net.paigu.chahua.data.models.MessageDto
 import net.paigu.chahua.data.realtime.ConversationWatchManager
 import net.paigu.chahua.data.realtime.MessageSyncManager
 import net.paigu.chahua.data.realtime.PrefsSyncCursorStore
@@ -55,6 +58,7 @@ import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /** 图片缓存分组：普通聊天图片有上限，头像 / 表情包使用独立缓存。 */
 enum class ImageCacheGroup { GENERAL, STABLE }
@@ -118,12 +122,8 @@ object AppGraph {
     lateinit var stickerPrecache: StickerPrecache
         private set
 
-    /** 会话消息的磁盘缓存（按服务器 + 账号隔离）。 */
-    lateinit var messageCache: MessageCacheStore
-        private set
-
-    /** 会话列表（群聊 / 话题 / 已归档）的磁盘缓存，冷启动先铺底再回源。 */
-    lateinit var chatListCache: net.paigu.chahua.data.local.ChatListCacheStore
+    /** 会话列表、好友、好友申请和完整聊天记录的 SQLite 本地缓存。 */
+    lateinit var localCache: LocalCacheStore
         private set
 
     /** 待发队列（持久化、串行、带重试与上传进度）。 */
@@ -144,11 +144,17 @@ object AppGraph {
         }
         store = ChatStore()
         store.currentUid = { session.snapshot().me?.uid ?: -1 }
-        messageCache = MessageCacheStore(java.io.File(application.filesDir, "message-cache"))
-        chatListCache = net.paigu.chahua.data.local.ChatListCacheStore(
-            java.io.File(application.filesDir, "chat-list-cache"),
-        )
+        localCache = LocalCacheStore(application)
+        // 旧版 JSON 缓存一次性导入 SQLite；导入失败的损坏文件允许丢弃（缓存本身可重建）。
+        runCatching {
+            kotlinx.coroutines.runBlocking(Dispatchers.IO) {
+                localCache.importLegacyJsonCaches(application.filesDir)
+            }
+            File(application.filesDir, "message-cache").deleteRecursively()
+            File(application.filesDir, "chat-list-cache").deleteRecursively()
+        }
         observeChatListCache()
+        observeMessageCache()
         syncManager = SyncManager(api, store, scope)
         messageSync = MessageSyncManager(PrefsSyncCursorStore(application), store, scope)
         conversationWatches = ConversationWatchManager(store, scope)
@@ -169,10 +175,7 @@ object AppGraph {
                 runCatching { pushRegistration.unregister() }
                 val cacheAccount = messageCacheAccount()
                 session.clear()
-                scope.launch {
-                    messageCache.clearAccount(cacheAccount)
-                    chatListCache.clearAccount(cacheAccount)
-                }
+                scope.launch { localCache.clearAccount(cacheAccount) }
                 net.paigu.chahua.data.local.ChatListSyncClock.reset()
                 messageSync.reset(clearPersisted = true)
                 conversationWatches.reset()
@@ -271,8 +274,69 @@ object AppGraph {
                 .collect { (chats, threads) ->
                     if (chats.isEmpty() && threads.isEmpty()) return@collect
                     val key = messageCacheAccount()
-                    runCatching { chatListCache.saveChats(key, chats, threads) }
+                    runCatching { localCache.saveChats(key, chats, threads) }
                 }
+        }
+    }
+
+    private val messageCacheJobs = ConcurrentHashMap<String, Job>()
+    private val dirtyMessageTimelines = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * 全局消息写穿：不再依赖聊天页 ViewModel 存活，后台会话收到的新消息、编辑、
+     * 撤回、追加的老历史都会进入 SQLite。每个时间线防抖一次写盘。
+     */
+    private fun observeMessageCache() {
+        scope.launch {
+            var previous: Map<String, List<MessageDto>> = emptyMap()
+            store.messages.collect { current ->
+                current.forEach { (timelineKey, list) ->
+                    if (list.isNotEmpty() && previous[timelineKey] != list) {
+                        dirtyMessageTimelines.add(timelineKey)
+                        scheduleMessageCacheWrite(timelineKey)
+                    }
+                }
+                previous = current
+            }
+        }
+    }
+
+    private fun scheduleMessageCacheWrite(timelineKey: String) {
+        messageCacheJobs[timelineKey]?.cancel()
+        messageCacheJobs[timelineKey] = scope.launch {
+            delay(MESSAGE_CACHE_WRITE_DEBOUNCE_MS)
+            val list = store.messages.value[timelineKey] ?: return@launch
+            if (list.isEmpty()) return@launch
+            val (chatId, threadId) = parseTimelineKey(timelineKey)
+            localCache.saveMessages(messageCacheAccount(), chatId, threadId, list)
+            dirtyMessageTimelines.remove(timelineKey)
+            messageCacheJobs.remove(timelineKey)
+        }
+    }
+
+    /** 应用进入后台 / 离开前调用：立刻把还没落盘的脏时间线写入数据库。 */
+    suspend fun flushMessageCache() {
+        val keys = dirtyMessageTimelines.toList()
+        if (keys.isEmpty()) return
+        keys.forEach { key -> messageCacheJobs.remove(key)?.cancel() }
+        val account = messageCacheAccount()
+        val messages = store.messages.value
+        keys.forEach { key ->
+            val list = messages[key] ?: return@forEach
+            if (list.isNotEmpty()) {
+                val (chatId, threadId) = parseTimelineKey(key)
+                localCache.saveMessages(account, chatId, threadId, list)
+            }
+        }
+        dirtyMessageTimelines.removeAll(keys.toSet())
+    }
+
+    private fun parseTimelineKey(key: String): Pair<String, String?> {
+        val index = key.indexOf(':')
+        return if (index < 0) {
+            key to null
+        } else {
+            key.substring(0, index) to key.substring(index + 1)
         }
     }
 
@@ -429,5 +493,8 @@ object AppGraph {
     }
 }
 
-/** 会话列表落盘的防抖窗口：实时消息密集时避免每条都写一次 JSON。 */
+/** 会话列表落库的防抖窗口：实时消息密集时避免每次变化都写数据库。 */
 private const val CHAT_LIST_CACHE_DEBOUNCE_MS = 800L
+
+/** 消息写库的防抖窗口；页面退后台时会强制 flush。 */
+private const val MESSAGE_CACHE_WRITE_DEBOUNCE_MS = 500L

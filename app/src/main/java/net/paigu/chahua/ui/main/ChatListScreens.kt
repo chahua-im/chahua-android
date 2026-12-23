@@ -298,7 +298,7 @@ fun ChatListScreen(
             ChatTab.ALL -> viewModel.loadAll(force = true)
             ChatTab.GROUP -> viewModel.loadChats(force = true)
             ChatTab.THREADS -> viewModel.loadThreads(force = true)
-            ChatTab.FRIENDS -> viewModel.loadFriends()
+            ChatTab.FRIENDS -> viewModel.loadFriends(force = true)
         }
     }
 
