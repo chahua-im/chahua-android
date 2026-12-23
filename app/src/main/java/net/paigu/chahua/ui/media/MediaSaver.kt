@@ -32,6 +32,7 @@ data class MediaSaveRequest(
     val url: String,
     val kind: String,
     val fileName: String?,
+    val sizeBytes: Long = 0L,
 )
 
 /** 下载媒体文件并保存到系统相册（图片）或影片（视频）。 */
@@ -70,7 +71,13 @@ object MediaSaver {
             requests.forEach { request ->
                 _saving.update { it + request.url }
                 val result = runCatching {
-                    downloadToGallery(appContext, request.url, request.kind, request.fileName)
+                    downloadToGallery(
+                        context = appContext,
+                        url = request.url,
+                        kind = request.kind,
+                        fileName = request.fileName,
+                        sizeBytes = request.sizeBytes,
+                    )
                 }
                 _saving.update { it - request.url }
                 if (result.isSuccess) {
@@ -126,13 +133,14 @@ object MediaSaver {
         url: String,
         kind: String,
         fileName: String?,
+        sizeBytes: Long = 0L,
     ): String = withContext(Dispatchers.IO) {
         val isVideo = kind.startsWith("video")
         val mime = galleryMimeType(kind, fileName, url, isVideo)
         val name = galleryDisplayName(url, fileName, isVideo, mime)
 
         val fromCache = if (isVideo) {
-            copyFromVideoCache(context, url, mime, name)
+            copyFromVideoCache(context, url, sizeBytes, mime, name)
         } else {
             copyFromImageCache(context, url, mime, name)
         }
@@ -177,10 +185,12 @@ object MediaSaver {
     private fun copyFromVideoCache(
         context: Context,
         url: String,
+        sizeHint: Long,
         mime: String,
         name: String,
     ): Boolean {
-        val stream = runCatching { VideoCache.openCachedStream(url) }.getOrNull() ?: return false
+        val stream = runCatching { VideoCache.openCachedStream(url, sizeHint) }
+            .getOrNull() ?: return false
         return stream.asCacheSource().use { input ->
             try {
                 writeToGallery(context, input, true, mime, name)

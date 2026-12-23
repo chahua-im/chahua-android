@@ -169,9 +169,15 @@ class GroupInfoActivity : ComponentActivity() {
                             },
                         )
                     },
-                    onOpenMedia = { url, kind, fileName ->
+                    onOpenMedia = { url, kind, fileName, sizeBytes ->
                         startActivity(
-                            MediaViewerActivity.createIntent(this, url, kind, fileName),
+                            MediaViewerActivity.createIntent(
+                                context = this,
+                                url = url,
+                                kind = kind,
+                                fileName = fileName,
+                                sizeBytes = sizeBytes,
+                            ),
                         )
                     },
                     onLeftGroup = {
@@ -200,7 +206,7 @@ private fun GroupInfoScreen(
     onBack: () -> Unit,
     onOpenMessage: (MessageDto) -> Unit,
     onOpenSavedMessage: (SavedMessageDto) -> Unit,
-    onOpenMedia: (url: String, kind: String, fileName: String?) -> Unit,
+    onOpenMedia: (url: String, kind: String, fileName: String?, sizeBytes: Long) -> Unit,
     onLeftGroup: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsState()

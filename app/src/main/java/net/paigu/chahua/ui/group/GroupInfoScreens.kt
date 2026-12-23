@@ -158,7 +158,7 @@ internal fun InfoContent(
     onOpenInvites: () -> Unit,
     onToggleMute: () -> Unit,
     onLeaveClick: () -> Unit,
-    onOpenMedia: (url: String, kind: String, fileName: String?) -> Unit,
+    onOpenMedia: (url: String, kind: String, fileName: String?, sizeBytes: Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -280,6 +280,7 @@ internal fun InfoContent(
                                                 attachment.url,
                                                 attachment.kind,
                                                 attachment.fileName,
+                                                attachment.size,
                                             )
                                         },
                                         modifier = Modifier.weight(1f),

@@ -354,7 +354,7 @@ internal fun MessageBubble(
                         it.kind.startsWith("image") || it.kind.startsWith("video")
                     }
                     fun mediaViewerItems() = mediaAttachments.map {
-                        MediaViewerItem(it.url, it.kind, it.fileName)
+                        MediaViewerItem(it.url, it.kind, it.fileName, it.size)
                     }
                     message.attachments.forEach { attachment ->
                         when {
