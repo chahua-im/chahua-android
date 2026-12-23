@@ -95,6 +95,10 @@ data class AppSettings(
     val videoPrecacheEnabled: Boolean = true,
     /** 计费网络（移动网络）下也自动预缓存视频；关闭后只在非计费网络下自动缓存。 */
     val videoPrecacheOnMetered: Boolean = true,
+    /** 进入 App 后在后台自动预缓存表情包（收藏、自建与订阅的表情）。 */
+    val stickerPrecacheEnabled: Boolean = true,
+    /** 计费网络下也自动预缓存表情包；默认关闭以省流量。 */
+    val stickerPrecacheOnMetered: Boolean = false,
     val developerEnabled: Boolean = false,
     val showUidInChat: Boolean = false,
     val showLatency: Boolean = false,
@@ -134,6 +138,8 @@ class SettingsManager(context: Context) {
         val PLUS_ONE_ENABLED = booleanPreferencesKey("plus_one_enabled")
         val VIDEO_PRECACHE_ENABLED = booleanPreferencesKey("video_precache_enabled")
         val VIDEO_PRECACHE_ON_METERED = booleanPreferencesKey("video_precache_on_metered")
+        val STICKER_PRECACHE_ENABLED = booleanPreferencesKey("sticker_precache_enabled")
+        val STICKER_PRECACHE_ON_METERED = booleanPreferencesKey("sticker_precache_on_metered")
         val DEVELOPER_ENABLED = booleanPreferencesKey("developer_enabled")
         val SHOW_UID_IN_CHAT = booleanPreferencesKey("show_uid_in_chat")
         val SHOW_LATENCY = booleanPreferencesKey("show_latency")
@@ -172,6 +178,8 @@ class SettingsManager(context: Context) {
             plusOneEnabled = p[Keys.PLUS_ONE_ENABLED] ?: false,
             videoPrecacheEnabled = p[Keys.VIDEO_PRECACHE_ENABLED] ?: true,
             videoPrecacheOnMetered = p[Keys.VIDEO_PRECACHE_ON_METERED] ?: true,
+            stickerPrecacheEnabled = p[Keys.STICKER_PRECACHE_ENABLED] ?: true,
+            stickerPrecacheOnMetered = p[Keys.STICKER_PRECACHE_ON_METERED] ?: false,
             developerEnabled = p[Keys.DEVELOPER_ENABLED] ?: false,
             showUidInChat = p[Keys.SHOW_UID_IN_CHAT] ?: false,
             showLatency = p[Keys.SHOW_LATENCY] ?: false,
@@ -312,6 +320,16 @@ class SettingsManager(context: Context) {
         snapshot = snapshot.copy(videoPrecacheOnMetered = enabled)
     }
 
+    suspend fun setStickerPrecacheEnabled(enabled: Boolean) {
+        prefs.edit { it[Keys.STICKER_PRECACHE_ENABLED] = enabled }
+        snapshot = snapshot.copy(stickerPrecacheEnabled = enabled)
+    }
+
+    suspend fun setStickerPrecacheOnMetered(enabled: Boolean) {
+        prefs.edit { it[Keys.STICKER_PRECACHE_ON_METERED] = enabled }
+        snapshot = snapshot.copy(stickerPrecacheOnMetered = enabled)
+    }
+
     suspend fun setDeveloperEnabled(enabled: Boolean) {
         prefs.edit { it[Keys.DEVELOPER_ENABLED] = enabled }
         snapshot = snapshot.copy(developerEnabled = enabled)
@@ -362,9 +380,13 @@ class SettingsManager(context: Context) {
 
     private fun encodeList(list: List<String>): String = list.joinToString(LIST_SEPARATOR)
 
-    private fun decodeList(value: String?): List<String>? =
-        value?.takeIf { it.isNotEmpty() }?.split(LIST_SEPARATOR)
+private fun decodeList(value: String?): List<String>? =
+    value?.takeIf { it.isNotEmpty() }?.split(LIST_SEPARATOR)
 }
+
+/** 当前设置和网络状态下，是否允许自动预缓存表情包。 */
+fun AppSettings.shouldAutoPrecacheStickers(meteredNetwork: Boolean): Boolean =
+    stickerPrecacheEnabled && (!meteredNetwork || stickerPrecacheOnMetered)
 
 /** 按用户选择的语言包装 Context，使 stringResource 等读取对应语言资源。 */
 object AppLocale {

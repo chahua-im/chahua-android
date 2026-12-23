@@ -209,6 +209,10 @@
     <string name="settings_sticker_precache_partial">已快取 %1$d/%2$d 張，%3$d 張失敗</string>
     <string name="settings_sticker_precache_failed">預快取失敗：%1$s</string>
     <string name="settings_sticker_precache_action">立即快取</string>
+    <string name="settings_sticker_precache_enable_title">自動快取表情貼圖</string>
+    <string name="settings_sticker_precache_enable_desc">進入 App 後在背景自動快取自建、訂閱與收藏的表情貼圖</string>
+    <string name="settings_sticker_precache_metered_title">計費網路下自動快取</string>
+    <string name="settings_sticker_precache_metered_desc">預設關閉以節省流量。關閉後僅在 Wi-Fi 等非計費網路自動快取；手動「立即快取」不受影響。</string>
 
     <string name="chat_thread_subtitle">話題 · %1$d 則回覆</string>
     <string name="chat_status_online">線上</string>

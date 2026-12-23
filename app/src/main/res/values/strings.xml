@@ -211,6 +211,10 @@
     <string name="settings_sticker_precache_partial">Cached %1$d/%2$d, %3$d failed</string>
     <string name="settings_sticker_precache_failed">Pre-cache failed: %1$s</string>
     <string name="settings_sticker_precache_action">Cache now</string>
+    <string name="settings_sticker_precache_enable_title">Auto-precache stickers</string>
+    <string name="settings_sticker_precache_enable_desc">Cache your own, subscribed, and favorite stickers in the background after opening the app</string>
+    <string name="settings_sticker_precache_metered_title">Auto-precache on metered networks</string>
+    <string name="settings_sticker_precache_metered_desc">Off by default to save data. When off, automatic caching only runs on non-metered networks such as Wi-Fi. Caching now still works manually.</string>
 
     <string name="chat_thread_subtitle">Topic · %1$d replies</string>
     <string name="chat_status_online">Live</string>

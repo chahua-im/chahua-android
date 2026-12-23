@@ -378,6 +378,10 @@ private fun SettingsScreen(
             stickersViewModel = stickersViewModel,
             pinnedReactions = settings.pinnedReactions,
             onPinnedReactionsChange = viewModel::setPinnedReactions,
+            stickerPrecacheEnabled = settings.stickerPrecacheEnabled,
+            stickerPrecacheOnMetered = settings.stickerPrecacheOnMetered,
+            onStickerPrecacheEnabledChange = viewModel::setStickerPrecacheEnabled,
+            onStickerPrecacheOnMeteredChange = viewModel::setStickerPrecacheOnMetered,
             onBack = { navigate(SettingsPage.HOME) },
             onOpenPack = { packId ->
                 selectedPackId = packId

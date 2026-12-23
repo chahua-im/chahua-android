@@ -152,6 +152,10 @@ internal fun StickerPacksScreen(
     stickersViewModel: StickersViewModel,
     pinnedReactions: List<String>,
     onPinnedReactionsChange: (List<String>) -> Unit,
+    stickerPrecacheEnabled: Boolean,
+    stickerPrecacheOnMetered: Boolean,
+    onStickerPrecacheEnabledChange: (Boolean) -> Unit,
+    onStickerPrecacheOnMeteredChange: (Boolean) -> Unit,
     onBack: () -> Unit,
     onOpenPack: (String) -> Unit,
 ) {
@@ -206,6 +210,10 @@ internal fun StickerPacksScreen(
             item(key = "sticker_precache") {
                 StickerPrecacheCard(
                     state = precacheState,
+                    enabled = stickerPrecacheEnabled,
+                    meteredEnabled = stickerPrecacheOnMetered,
+                    onEnabledChange = onStickerPrecacheEnabledChange,
+                    onMeteredChange = onStickerPrecacheOnMeteredChange,
                     onPrecache = { stickersViewModel.precacheStickers() },
                 )
             }
@@ -341,6 +349,10 @@ private fun PinnedReactionsCard(
 @Composable
 private fun StickerPrecacheCard(
     state: StickerPrecacheState,
+    enabled: Boolean,
+    meteredEnabled: Boolean,
+    onEnabledChange: (Boolean) -> Unit,
+    onMeteredChange: (Boolean) -> Unit,
     onPrecache: () -> Unit,
 ) {
     Card(
@@ -348,39 +360,92 @@ private fun StickerPrecacheCard(
             .fillMaxWidth()
             .padding(start = 16.dp, end = 16.dp, top = 12.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.settings_sticker_precache_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = precacheSummary(state),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (state.lastError != null) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            if (state.running) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
-                )
-            } else {
-                TextButton(onClick = onPrecache) {
-                    Text(stringResource(R.string.settings_sticker_precache_action))
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.settings_sticker_precache_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = precacheSummary(state),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.lastError != null) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                if (state.running) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    TextButton(onClick = onPrecache) {
+                        Text(stringResource(R.string.settings_sticker_precache_action))
+                    }
                 }
             }
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            StickerPrecacheSwitchRow(
+                title = stringResource(R.string.settings_sticker_precache_enable_title),
+                description = stringResource(R.string.settings_sticker_precache_enable_desc),
+                checked = enabled,
+                onCheckedChange = onEnabledChange,
+            )
+            StickerPrecacheSwitchRow(
+                title = stringResource(R.string.settings_sticker_precache_metered_title),
+                description = stringResource(R.string.settings_sticker_precache_metered_desc),
+                checked = meteredEnabled,
+                enabled = enabled,
+                onCheckedChange = onMeteredChange,
+            )
         }
+    }
+}
+
+@Composable
+private fun StickerPrecacheSwitchRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+        )
     }
 }
 

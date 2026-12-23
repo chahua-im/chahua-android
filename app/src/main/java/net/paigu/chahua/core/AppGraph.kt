@@ -27,6 +27,7 @@ import net.paigu.chahua.data.ChatStore
 import net.paigu.chahua.data.ErrorLoggingInterceptor
 import net.paigu.chahua.data.SessionManager
 import net.paigu.chahua.data.SettingsManager
+import net.paigu.chahua.data.shouldAutoPrecacheStickers
 import net.paigu.chahua.data.StickerPrecache
 import net.paigu.chahua.data.SyncManager
 import net.paigu.chahua.data.UserAgentInterceptor
@@ -130,7 +131,17 @@ object AppGraph {
 
     /** 进入 App 后触发表情包预缓存（后台执行，失败静默，下次进入自动重试）。 */
     fun startStickerPrecache() {
+        if (!settings.snapshot().shouldAutoPrecacheStickers(isMeteredNetwork(app))) return
         stickerPrecache.start()
+    }
+
+    /** 表情预缓存开关或计费网络设置变化后调用：条件允许就补跑，否则停止当前轮。 */
+    fun applyStickerPrecacheSettings() {
+        if (settings.snapshot().shouldAutoPrecacheStickers(isMeteredNetwork(app))) {
+            stickerPrecache.start()
+        } else {
+            stickerPrecache.cancel()
+        }
     }
 
     fun imageLoaderFor(group: ImageCacheGroup): ImageLoader = when (group) {

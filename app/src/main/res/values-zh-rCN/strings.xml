@@ -209,6 +209,10 @@
     <string name="settings_sticker_precache_partial">已缓存 %1$d/%2$d 个，%3$d 个失败</string>
     <string name="settings_sticker_precache_failed">预缓存失败：%1$s</string>
     <string name="settings_sticker_precache_action">立即缓存</string>
+    <string name="settings_sticker_precache_enable_title">自动缓存表情包</string>
+    <string name="settings_sticker_precache_enable_desc">进入 App 后在后台自动缓存自建、订阅与收藏的表情包</string>
+    <string name="settings_sticker_precache_metered_title">计费网络下自动缓存</string>
+    <string name="settings_sticker_precache_metered_desc">默认关闭以节省流量。关闭后仅在 Wi-Fi 等非计费网络自动缓存；手动“立即缓存”不受影响。</string>
 
     <string name="chat_thread_subtitle">话题 · %1$d 条回复</string>
     <string name="chat_status_online">在线</string>

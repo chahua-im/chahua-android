@@ -225,6 +225,20 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { AppGraph.settings.setVideoPrecacheOnMetered(enabled) }
     }
 
+    fun setStickerPrecacheEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            AppGraph.settings.setStickerPrecacheEnabled(enabled)
+            AppGraph.applyStickerPrecacheSettings()
+        }
+    }
+
+    fun setStickerPrecacheOnMetered(enabled: Boolean) {
+        viewModelScope.launch {
+            AppGraph.settings.setStickerPrecacheOnMetered(enabled)
+            AppGraph.applyStickerPrecacheSettings()
+        }
+    }
+
     fun setDeveloperEnabled(enabled: Boolean) {
         viewModelScope.launch { AppGraph.settings.setDeveloperEnabled(enabled) }
     }
