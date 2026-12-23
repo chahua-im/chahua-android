@@ -24,7 +24,8 @@ data class SettingsUiState(
 
 data class CacheUiState(
     val totalBytes: Long = 0,
-    val coilBytes: Long = 0,
+    val chatImageBytes: Long = 0,
+    val stableImageBytes: Long = 0,
     val computing: Boolean = false,
     val clearing: Boolean = false,
     val message: String? = null,
@@ -337,10 +338,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             _cacheState.value = _cacheState.value.copy(computing = true, message = null)
             val app = getApplication<Application>()
             val total = folderSize(app.cacheDir)
-            val coil = AppGraph.imageLoader.diskCache?.size ?: 0L
+            val chatImages = AppGraph.imageLoader.diskCache?.size ?: 0L
+            val stableImages = AppGraph.stableImageLoader.diskCache?.size ?: 0L
             _cacheState.value = _cacheState.value.copy(
                 totalBytes = total,
-                coilBytes = coil,
+                chatImageBytes = chatImages,
+                stableImageBytes = stableImages,
                 computing = false,
             )
         }
@@ -356,6 +359,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 VideoCache.clearAll()
                 AppGraph.imageLoader.diskCache?.clear()
                 AppGraph.imageLoader.memoryCache?.clear()
+                AppGraph.stableImageLoader.diskCache?.clear()
+                AppGraph.stableImageLoader.memoryCache?.clear()
                 VideoThumbnail.clearMemory()
                 app.cacheDir.listFiles()?.forEach { child ->
                     child.deleteRecursively()

@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import net.paigu.chahua.R
+import net.paigu.chahua.core.ImageCacheGroup
 import net.paigu.chahua.ui.common.AuthAsyncImage
 
 /**
@@ -103,6 +104,7 @@ fun StickerPreviewSheet(
                             .size(180.dp)
                             .clip(RoundedCornerShape(12.dp)),
                         contentScale = ContentScale.Fit,
+                        cacheGroup = ImageCacheGroup.STABLE,
                     )
                     if (detail.emoji.isNotBlank()) {
                         Spacer(modifier = Modifier.height(6.dp))

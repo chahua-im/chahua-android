@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.content.ContextCompat
 import coil3.ImageLoader
+import coil3.disk.DiskCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import coil3.svg.SvgDecoder
@@ -15,6 +16,9 @@ import com.github.awxkee.avifcoil.decoder.HeifDecoder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import net.paigu.chahua.data.ApiClient
 import net.paigu.chahua.data.ChatApi
@@ -31,11 +35,21 @@ import net.paigu.chahua.service.ChatMessagingService
 import net.paigu.chahua.R
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okio.Path.Companion.toOkioPath
+import java.io.File
+
+/** 图片缓存分组：普通聊天图片有上限，头像 / 表情包使用独立缓存。 */
+enum class ImageCacheGroup { GENERAL, STABLE }
 
 /**
  * 轻量手动依赖注入容器：应用启动时初始化一次，供 ViewModel / Service / 图片加载共享。
  */
 object AppGraph {
+
+    /** 沿用 Coil 在 Android 上的默认缓存目录，升级后仍可复用已有普通图片缓存。 */
+    private const val CHAT_IMAGE_CACHE_DIR = "coil3_disk_cache"
+    private const val STABLE_IMAGE_CACHE_DIR = "stable_image_cache"
+    private const val DEFAULT_CHAT_IMAGE_CACHE_BYTES = 256L * 1024 * 1024
 
     lateinit var app: Application
         private set
@@ -64,6 +78,14 @@ object AppGraph {
     lateinit var imageLoader: ImageLoader
         private set
 
+    /** 头像、表情包等几乎不变的图片使用独立 ImageLoader 和独立磁盘缓存。 */
+    lateinit var stableImageLoader: ImageLoader
+        private set
+
+    /** 聊天图片的 ImageLoader 可能因修改缓存上限被重建，Compose 通过它自动换用新实例。 */
+    private val _chatImageLoader = MutableStateFlow<ImageLoader?>(null)
+    val chatImageLoader: StateFlow<ImageLoader?> = _chatImageLoader.asStateFlow()
+
     lateinit var stickerPrecache: StickerPrecache
         private set
 
@@ -80,8 +102,18 @@ object AppGraph {
         store.currentUid = { session.snapshot().me?.uid ?: -1 }
         syncManager = SyncManager(api, store)
         engine.onConnected = { scope.launch { syncManager.syncAll() } }
-        imageLoader = buildImageLoader(application, session)
-        stickerPrecache = StickerPrecache(application, api, session, imageLoader)
+        imageLoader = buildImageLoader(
+            application,
+            session,
+            buildDiskCache(application, CHAT_IMAGE_CACHE_DIR, DEFAULT_CHAT_IMAGE_CACHE_BYTES),
+        )
+        _chatImageLoader.value = imageLoader
+        stableImageLoader = buildImageLoader(
+            application,
+            session,
+            buildDiskCache(application, STABLE_IMAGE_CACHE_DIR, Long.MAX_VALUE),
+        )
+        stickerPrecache = StickerPrecache(application, api, session, stableImageLoader)
         // 视频缓存：预缓存与播放共用；只有服务端同源地址才带鉴权头。
         VideoCache.init(
             context = application,
@@ -101,6 +133,11 @@ object AppGraph {
         stickerPrecache.start()
     }
 
+    fun imageLoaderFor(group: ImageCacheGroup): ImageLoader = when (group) {
+        ImageCacheGroup.GENERAL -> imageLoader
+        ImageCacheGroup.STABLE -> stableImageLoader
+    }
+
     fun stopMessaging(context: Context) {
         context.stopService(Intent(context, ChatMessagingService::class.java))
     }
@@ -111,7 +148,20 @@ object AppGraph {
         startMessaging(context)
     }
 
-    private fun buildImageLoader(context: Context, session: SessionManager): ImageLoader {
+    private fun buildDiskCache(
+        context: Context,
+        dirName: String,
+        maxSizeBytes: Long,
+    ): DiskCache = DiskCache.Builder()
+        .directory(File(context.cacheDir, dirName).toOkioPath())
+        .maxSizeBytes(maxSizeBytes)
+        .build()
+
+    private fun buildImageLoader(
+        context: Context,
+        session: SessionManager,
+        diskCache: DiskCache,
+    ): ImageLoader {
         val authInterceptor = Interceptor { chain ->
             val request = chain.request()
             val headers = session.authHeadersFor(request.url)
@@ -126,6 +176,7 @@ object AppGraph {
             .addInterceptor(UserAgentInterceptor(context.getString(R.string.x_user_agent)))
             .build()
         return ImageLoader.Builder(context)
+            .diskCache(diskCache)
             .components {
                 add(OkHttpNetworkFetcherFactory(client))
                 add(GifDecoder.Factory())

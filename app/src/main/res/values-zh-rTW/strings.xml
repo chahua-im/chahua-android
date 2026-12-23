@@ -79,7 +79,8 @@
     <string name="settings_video_precache_metered_desc">在行動網路（計費網路）下瀏覽聊天時也自動快取影片；關閉後只在 Wi-Fi 下自動快取。手動點擊下載不受影響。</string>
     <string name="settings_tap_title_scroll_top_desc">點擊聊天頁標題欄快速捲到已載入訊息的頂部。</string>
     <string name="settings_cache_total">占用空間</string>
-    <string name="settings_cache_images">圖片快取</string>
+    <string name="settings_cache_images">聊天圖片快取</string>
+    <string name="settings_cache_stable_images">表情與頭像快取（無上限）</string>
     <string name="settings_cache_other">其他快取</string>
     <string name="settings_cache_clear">清除快取</string>
     <string name="settings_cache_clear_confirm_title">清除快取</string>

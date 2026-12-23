@@ -79,7 +79,8 @@
     <string name="settings_video_precache_metered">移动网络下自动缓存</string>
     <string name="settings_video_precache_metered_desc">在移动网络（计费网络）下浏览聊天时也自动缓存视频；关闭后只在 Wi-Fi 下自动缓存。手动点击下载不受影响。</string>
     <string name="settings_cache_total">占用空间</string>
-    <string name="settings_cache_images">图片缓存</string>
+    <string name="settings_cache_images">聊天图片缓存</string>
+    <string name="settings_cache_stable_images">表情与头像缓存（无上限）</string>
     <string name="settings_cache_other">其他缓存</string>
     <string name="settings_cache_clear">清除缓存</string>
     <string name="settings_cache_clear_confirm_title">清除缓存</string>

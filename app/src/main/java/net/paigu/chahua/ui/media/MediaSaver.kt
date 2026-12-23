@@ -252,6 +252,8 @@ object MediaSaver {
      */
     private fun openCachedImage(url: String): DiskCache.Snapshot? =
         runCatching { AppGraph.imageLoader.diskCache?.openSnapshot(url) }.getOrNull()
+            ?: runCatching { AppGraph.stableImageLoader.diskCache?.openSnapshot(url) }
+                .getOrNull()
 
     /** 统一的媒体请求：只对服务端同源地址附加鉴权头（与 Coil、视频缓存的取头判断一致）。 */
     private fun authRequest(url: String): Request =

@@ -86,6 +86,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.launch
 import net.paigu.chahua.R
 import net.paigu.chahua.core.AppGraph
+import net.paigu.chahua.core.ImageCacheGroup
 import net.paigu.chahua.data.FontSizeOption
 import net.paigu.chahua.data.models.MessageDto
 import net.paigu.chahua.data.models.UserDto
@@ -337,6 +338,7 @@ internal fun MessageBubble(
                                     onLongClick = { menuExpanded = true },
                                 ),
                             contentScale = ContentScale.Fit,
+                            cacheGroup = ImageCacheGroup.STABLE,
                         )
                     }
                     if (message.messageType == "audio") {
@@ -736,6 +738,7 @@ internal fun PendingBubble(
                         modifier = Modifier
                             .size(80.dp),
                         contentScale = ContentScale.Fit,
+                        cacheGroup = ImageCacheGroup.STABLE,
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                 }

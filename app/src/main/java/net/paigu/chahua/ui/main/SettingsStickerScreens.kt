@@ -133,6 +133,7 @@ import net.paigu.chahua.data.ThemeModeOption
 import net.paigu.chahua.data.models.StickerPackSummaryDto
 import net.paigu.chahua.data.models.SavedMessageDto
 import net.paigu.chahua.core.AppGraph
+import net.paigu.chahua.core.ImageCacheGroup
 import net.paigu.chahua.ui.auth.AuthActivity
 import net.paigu.chahua.ui.chat.ChatActivity
 import net.paigu.chahua.ui.common.AuthAsyncImage
@@ -455,6 +456,7 @@ private fun StickerPackRow(
                     contentDescription = pack.name,
                     modifier = Modifier.size(48.dp),
                     contentScale = ContentScale.Fit,
+                    cacheGroup = ImageCacheGroup.STABLE,
                 )
             } else {
                 Icon(
@@ -645,6 +647,7 @@ internal fun StickerPackDetailScreen(
                                 modifier = Modifier
                                     .size(72.dp),
                                 contentScale = ContentScale.Fit,
+                                cacheGroup = ImageCacheGroup.STABLE,
                             )
                         }
                     }

@@ -61,6 +61,7 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import kotlin.math.roundToInt
 import net.paigu.chahua.R
+import net.paigu.chahua.core.ImageCacheGroup
 import net.paigu.chahua.data.models.StickerSummaryDto
 import net.paigu.chahua.ui.chat.ChatViewModel
 import net.paigu.chahua.ui.common.AuthAsyncImage
@@ -273,6 +274,7 @@ private fun StickerCell(
                     onLongClick = { menuExpanded = true },
                 ),
             contentScale = ContentScale.Fit,
+            cacheGroup = ImageCacheGroup.STABLE,
         )
     }
     if (menuExpanded && anchorBounds != IntRect.Zero) {

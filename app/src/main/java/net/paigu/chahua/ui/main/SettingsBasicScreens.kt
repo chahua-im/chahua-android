@@ -594,12 +594,21 @@ internal fun CacheScreen(
                 HorizontalDivider()
                 CacheDetailRow(
                     label = stringResource(R.string.settings_cache_images),
-                    bytes = cacheState.coilBytes,
+                    bytes = cacheState.chatImageBytes,
+                )
+                HorizontalDivider()
+                CacheDetailRow(
+                    label = stringResource(R.string.settings_cache_stable_images),
+                    bytes = cacheState.stableImageBytes,
                 )
                 HorizontalDivider()
                 CacheDetailRow(
                     label = stringResource(R.string.settings_cache_other),
-                    bytes = (cacheState.totalBytes - cacheState.coilBytes).coerceAtLeast(0L),
+                    bytes = (
+                        cacheState.totalBytes -
+                            cacheState.chatImageBytes -
+                            cacheState.stableImageBytes
+                        ).coerceAtLeast(0L),
                 )
             }
             Spacer(modifier = Modifier.height(24.dp))
