@@ -23,6 +23,20 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
     name = "chahua_settings",
 )
 
+/**
+ * 会话草稿的完整快照：正文 + 回复目标 + 保存时间。
+ *
+ * 回复目标只存消息 ID：恢复草稿时消息可能不在当前窗口里，UI 层按已加载消息尽力还原。
+ */
+@kotlinx.serialization.Serializable
+data class ChatDraftState(
+    val text: String = "",
+    val replyToId: String? = null,
+    val savedAt: Long = 0L,
+) {
+    val isEmpty: Boolean get() = text.isBlank() && replyToId == null
+}
+
 enum class AppLanguage(val code: String, val displayNameRes: Int) {
     SYSTEM("", net.paigu.chahua.R.string.settings_language_system),
     ZH_CN("zh-CN", net.paigu.chahua.R.string.settings_language_simplified),
@@ -73,9 +87,51 @@ enum class FontSizeOption(val key: String, val scale: Float, val displayNameRes:
     }
 }
 
+/**
+ * 开发者设置里可选的推送方式。
+ *
+ * - [AUTO]：前台服务（WebSocket）弹通知，进程被回收时由 FCM 兜底（默认）。
+ * - [WEBSOCKET]：只用前台服务，取消 FCM 订阅。
+ * - [FCM]：只认 FCM 通知，本地不弹；用来验证 FCM 是否真的送达。
+ */
+enum class PushMethodOption(val key: String, val displayNameRes: Int) {
+    AUTO("auto", net.paigu.chahua.R.string.settings_push_method_auto),
+    WEBSOCKET("websocket", net.paigu.chahua.R.string.settings_push_method_websocket),
+    FCM("fcm", net.paigu.chahua.R.string.settings_push_method_fcm),
+    ;
+
+    /** 该方式是否需要维持 FCM 订阅（[WEBSOCKET] 会退订）。 */
+    val usesFcm: Boolean get() = this != WEBSOCKET
+
+    /** 是否由前台服务在本地弹通知。 */
+    val showsLocalNotifications: Boolean get() = this != FCM
+
+    companion object {
+        fun from(key: String): PushMethodOption = entries.firstOrNull { it.key == key } ?: AUTO
+    }
+}
+
+/**
+ * 应用内点击外部链接时的打开方式。
+ *
+ * 站内链接（`chahua.app`）也走这里：App Links 开着时系统会把 `ACTION_VIEW` 交回本 App，
+ * 关掉后就是普通网页，不需要单独判断。
+ */
+enum class LinkOpenModeOption(val key: String, val displayNameRes: Int) {
+    /** 系统默认浏览器（原来的行为）。 */
+    BROWSER("browser", net.paigu.chahua.R.string.settings_link_open_browser),
+
+    /** Chrome Custom Tabs：借浏览器内核，但保留应用内观感，链接不离开本应用。 */
+    CUSTOM_TABS("custom_tabs", net.paigu.chahua.R.string.settings_link_open_custom_tabs),
+    ;
+
+    companion object {
+        fun from(key: String): LinkOpenModeOption = entries.firstOrNull { it.key == key } ?: BROWSER
+    }
+}
+
 data class AppSettings(
-    val showAllTab: Boolean = true,
-    val hideThreadsInAllTab: Boolean = true,
+    val showAllTab: Boolean = true,    val hideThreadsInAllTab: Boolean = true,
     val sortAllByLatest: Boolean = true,
     val fontSizeKey: String = FontSizeOption.NORMAL.key,
     val themeColor: String = ThemeColorOption.SYSTEM.key,
@@ -113,11 +169,30 @@ data class AppSettings(
     val pinnedReactions: List<String> = DEFAULT_PINNED_REACTIONS,
     val recentReactions: List<String> = DEFAULT_RECENT_REACTIONS,
     val logLevel: String = LogLevelOption.INFO.key,
+    /** 开发者设置里的推送方式，默认自动（前台服务 + FCM 兜底）。 */
+    val pushMethod: String = PushMethodOption.AUTO.key,
+    /** 语音消息播放倍速（1.0 / 1.5 / 2.0），跨会话记忆。 */
+    val voicePlaybackSpeed: Float = 1f,
+    /**
+     * 高级设置：出错时把一份脱敏诊断写入应用日志。
+     *
+     * 诊断内容会出现在开发者菜单的日志查看器里，方便用户复制给开发者排查。
+     */
+    val showDiagnosticsOnError: Boolean = false,
+    /** 发送前压缩图片（大图缩放并转 WebP；动图不压）。 */
+    val compressImages: Boolean = true,
+    /** 应用内点链接时怎么打开，见 [LinkOpenModeOption]。 */
+    val linkOpenMode: String = LinkOpenModeOption.BROWSER.key,
+    /** 站内链接（App Links）开关：关掉后浏览器点链接会直接打开网页。 */
+    val appLinksEnabled: Boolean = true,
 ) {
     /** 快捷表情条：设置里钉住的优先，其余取最近用过的，最多 [MAX_PINNED_REACTIONS] 个。 */
     fun quickReactionEmojis(): List<String> =
         (pinnedReactions + recentReactions.filterNot { it in pinnedReactions })
             .take(MAX_PINNED_REACTIONS)
+
+    /** 解析后的推送方式。 */
+    val pushMethodOption: PushMethodOption get() = PushMethodOption.from(pushMethod)
 }
 
 /**
@@ -157,6 +232,12 @@ class SettingsManager(context: Context) {
         val PINNED_REACTIONS = stringPreferencesKey("pinned_reactions")
         val RECENT_REACTIONS = stringPreferencesKey("recent_reactions")
         val LOG_LEVEL = stringPreferencesKey("log_level")
+        val PUSH_METHOD = stringPreferencesKey("push_method")
+        val VOICE_PLAYBACK_SPEED = stringPreferencesKey("voice_playback_speed")
+        val SHOW_DIAGNOSTICS_ON_ERROR = booleanPreferencesKey("show_diagnostics_on_error")
+        val COMPRESS_IMAGES = booleanPreferencesKey("compress_images")
+        val LINK_OPEN_MODE = stringPreferencesKey("link_open_mode")
+        val APP_LINKS_ENABLED = booleanPreferencesKey("app_links_enabled")
     }
 
     private companion object {
@@ -203,6 +284,7 @@ class SettingsManager(context: Context) {
             showUidInChat = p[Keys.SHOW_UID_IN_CHAT] ?: false,
             showLatency = p[Keys.SHOW_LATENCY] ?: false,
             showAvatarsInMessages = p[Keys.SHOW_AVATARS_IN_MESSAGES] ?: true,
+            compressImages = p[Keys.COMPRESS_IMAGES] ?: true,
             pinnedReactions = normalizePinnedReactions(
                 decodeList(p[Keys.PINNED_REACTIONS]) ?: DEFAULT_PINNED_REACTIONS,
             ),
@@ -210,6 +292,11 @@ class SettingsManager(context: Context) {
                 decodeList(p[Keys.RECENT_REACTIONS]) ?: DEFAULT_RECENT_REACTIONS,
             ),
             logLevel = p[Keys.LOG_LEVEL] ?: LogLevelOption.INFO.key,
+            pushMethod = p[Keys.PUSH_METHOD] ?: PushMethodOption.AUTO.key,
+            voicePlaybackSpeed = normalizeVoiceSpeed(p[Keys.VOICE_PLAYBACK_SPEED]),
+            showDiagnosticsOnError = p[Keys.SHOW_DIAGNOSTICS_ON_ERROR] ?: false,
+            linkOpenMode = p[Keys.LINK_OPEN_MODE] ?: LinkOpenModeOption.BROWSER.key,
+            appLinksEnabled = p[Keys.APP_LINKS_ENABLED] ?: true,
         )
     }
 
@@ -229,23 +316,61 @@ class SettingsManager(context: Context) {
 
     suspend fun current(): AppSettings = settingsState.first()
 
-    /** 会话输入草稿（按 chatId|threadId 存储）。 */
-    suspend fun saveChatDraft(chatId: String, threadId: String?, text: String) {
+    /**
+     * 会话输入草稿。
+     *
+     * 存储键带上「服务器 host + 账号 uid」，同一设备切换账号不会看到上一个账号的草稿；
+     * 值里除正文外还保留回复目标与被保存的时间。
+     */
+    suspend fun saveChatDraft(
+        chatId: String,
+        threadId: String?,
+        text: String,
+        replyToId: String? = null,
+    ) {
         val key = draftKey(chatId, threadId)
         prefs.edit { store ->
-            if (text.isBlank()) {
+            if (text.isBlank() && replyToId == null) {
                 store.remove(key)
             } else {
-                store[key] = text
+                store[key] = ApiJson.instance.encodeToString(
+                    ChatDraftState.serializer(),
+                    ChatDraftState(
+                        text = text,
+                        replyToId = replyToId,
+                        savedAt = System.currentTimeMillis(),
+                    ),
+                )
             }
         }
     }
 
+    /** 只取草稿正文（不关心回复上下文时的便捷入口）。 */
     suspend fun chatDraft(chatId: String, threadId: String?): String =
-        prefs.data.first()[draftKey(chatId, threadId)].orEmpty()
+        chatDraftState(chatId, threadId).text
+
+    /**
+     * 取完整草稿：正文 + 回复目标 + 保存时间。
+     *
+     * 旧版本存的是裸文本，解码失败时按正文处理，不做数据迁移。
+     */
+    suspend fun chatDraftState(chatId: String, threadId: String?): ChatDraftState {
+        val raw = prefs.data.first()[draftKey(chatId, threadId)].orEmpty()
+        if (raw.isBlank()) return ChatDraftState()
+        return runCatching {
+            ApiJson.instance.decodeFromString(ChatDraftState.serializer(), raw)
+        }.getOrElse { ChatDraftState(text = raw) }
+    }
 
     private fun draftKey(chatId: String, threadId: String?): Preferences.Key<String> =
-        stringPreferencesKey("chat_draft_${chatId}|${threadId.orEmpty()}")
+        stringPreferencesKey(
+            "chat_draft_${draftAccountKey()}_${chatId}|${threadId.orEmpty()}",
+        )
+
+    /** 草稿的账号隔离键：服务器 host + uid，取不到时退化为固定前缀。 */
+    private fun draftAccountKey(): String =
+        runCatching { net.paigu.chahua.core.AppGraph.messageCacheAccount() }
+            .getOrDefault("default")
 
     fun snapshot(): AppSettings = snapshot
 
@@ -387,6 +512,30 @@ class SettingsManager(context: Context) {
         snapshot = snapshot.copy(showAvatarsInMessages = enabled)
     }
 
+    /** 发送前是否压缩图片。 */
+    suspend fun setCompressImages(enabled: Boolean) {
+        prefs.edit { it[Keys.COMPRESS_IMAGES] = enabled }
+        snapshot = snapshot.copy(compressImages = enabled)
+    }
+
+    /** 链接打开方式（[LinkOpenModeOption.key]）。 */
+    suspend fun setLinkOpenMode(key: String) {
+        prefs.edit { it[Keys.LINK_OPEN_MODE] = key }
+        snapshot = snapshot.copy(linkOpenMode = key)
+    }
+
+    /**
+     * 站内链接总开关：偏好与组件状态一起写。
+     *
+     * 组件状态是系统级持久化的，重启/升级后仍然生效；关掉后浏览器点 `chahua.app`
+     * 链接不会再有「用应用打开」的提示，直接打开网页。
+     */
+    suspend fun setAppLinksEnabled(enabled: Boolean) {
+        prefs.edit { it[Keys.APP_LINKS_ENABLED] = enabled }
+        AppLinksComponent.applyState(appContext, enabled)
+        snapshot = snapshot.copy(appLinksEnabled = enabled)
+    }
+
     /** 保存钉住的快捷表态（去重并限制最多 [MAX_PINNED_REACTIONS] 个）。 */
     suspend fun setPinnedReactions(reactions: List<String>) {
         val normalized = normalizePinnedReactions(reactions)
@@ -409,6 +558,24 @@ class SettingsManager(context: Context) {
         AppLog.minLevel = LogLevelOption.from(normalized)
     }
 
+    suspend fun setPushMethod(key: String) {
+        val normalized = PushMethodOption.from(key).key
+        prefs.edit { it[Keys.PUSH_METHOD] = normalized }
+        snapshot = snapshot.copy(pushMethod = normalized)
+    }
+
+    /** 语音播放倍速：只接受 1.0 / 1.5 / 2.0，其他值回落到 1.0。 */
+    suspend fun setVoicePlaybackSpeed(speed: Float) {
+        val normalized = normalizeVoiceSpeed(speed.toString())
+        prefs.edit { it[Keys.VOICE_PLAYBACK_SPEED] = normalized.toString() }
+        snapshot = snapshot.copy(voicePlaybackSpeed = normalized)
+    }
+
+    suspend fun setShowDiagnosticsOnError(enabled: Boolean) {
+        prefs.edit { it[Keys.SHOW_DIAGNOSTICS_ON_ERROR] = enabled }
+        snapshot = snapshot.copy(showDiagnosticsOnError = enabled)
+    }
+
     private fun normalizePinnedReactions(reactions: List<String>?): List<String> =
         reactions.orEmpty().distinct().filter { it.isNotBlank() }.take(MAX_PINNED_REACTIONS)
 
@@ -424,6 +591,16 @@ private fun decodeList(value: String?): List<String>? =
 /** 当前设置和网络状态下，是否允许自动预缓存表情包。 */
 fun AppSettings.shouldAutoPrecacheStickers(meteredNetwork: Boolean): Boolean =
     stickerPrecacheEnabled && (!meteredNetwork || stickerPrecacheOnMetered)
+
+/** 语音倍速只允许 1.0 / 1.5 / 2.0。 */
+internal fun normalizeVoiceSpeed(raw: String?): Float {
+    val value = raw?.toFloatOrNull() ?: 1f
+    return when {
+        value >= 1.9f -> 2f
+        value >= 1.4f -> 1.5f
+        else -> 1f
+    }
+}
 
 /** 按用户选择的语言包装 Context，使 stringResource 等读取对应语言资源。 */
 object AppLocale {

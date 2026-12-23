@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 站內連結（App Links / 深鏈）與系統分享（收 / 發）相關的文案。 -->
+<resources>
+    <!-- 分享出去 -->
+    <string name="share_chooser_title">分享到</string>
+    <string name="share_placeholder_sticker">[貼圖]</string>
+    <string name="share_placeholder_media">[圖片/影片]</string>
+    <string name="share_placeholder_file">[檔案]</string>
+    <string name="share_placeholder_empty">[訊息]</string>
+
+    <!-- 接收分享 -->
+    <string name="share_pick_chat_title">分享到會話</string>
+    <string name="share_pick_chat_search_hint">搜尋會話</string>
+    <string name="share_pick_chat_empty">找不到會話</string>
+    <string name="share_content_label">分享內容</string>
+    <string name="share_attachment_count">%1$d 個附件</string>
+    <string name="share_sending">正在傳送…</string>
+    <string name="share_sent_toast">已分享到 %1$s</string>
+    <string name="share_failed_toast">分享失敗：%1$s</string>
+    <string name="share_login_required">請先登入，再重新分享</string>
+    <string name="share_no_content">沒有可分享的內容</string>
+    <string name="share_read_failed">無法讀取分享的檔案</string>
+    <string name="share_cancel">取消</string>
+</resources>

@@ -1,12 +1,16 @@
 package net.paigu.chahua.ui.main
 
 import android.app.Application
+import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.paigu.chahua.core.AppGraph
@@ -14,6 +18,9 @@ import net.paigu.chahua.core.BatteryOptimization
 import net.paigu.chahua.R
 import net.paigu.chahua.data.CacheLimits
 import net.paigu.chahua.data.CacheCatalog
+import net.paigu.chahua.data.LinkOpenModeOption
+import net.paigu.chahua.data.SessionManager
+import net.paigu.chahua.data.local.ChatListSyncClock
 import net.paigu.chahua.data.UpdateChecker
 import net.paigu.chahua.data.VideoCache
 import net.paigu.chahua.data.VideoThumbnail
@@ -41,15 +48,6 @@ data class CacheFilesUiState(
     val loading: Boolean = false,
     val message: String? = null,
 )
-
-data class FriendVerificationUiState(
-    val loading: Boolean = false,
-    val saving: Boolean = false,
-    val mode: String = "direct",
-    val question: String = "",
-    val message: String? = null,
-)
-
 data class UpdateUiState(
     val checking: Boolean = false,
     val updateAvailable: Boolean = false,
@@ -69,16 +67,28 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     private val _cacheFilesState = MutableStateFlow(CacheFilesUiState())
     val cacheFilesState: StateFlow<CacheFilesUiState> = _cacheFilesState.asStateFlow()
-
-    private val _friendVerificationState = MutableStateFlow(FriendVerificationUiState())
-    val friendVerificationState: StateFlow<FriendVerificationUiState> =
-        _friendVerificationState.asStateFlow()
-
     private val _updateState = MutableStateFlow(UpdateUiState())
     val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
 
+    /**
+     * 已保存的账号列表（含当前账号）。
+     *
+     * 直接复用 [sessionState]：`SessionState.accounts` 已经带 active 标记，
+     * 这样界面只有一个真相来源，不会出现列表和当前账号不同步。
+     */
+    val accountsState: StateFlow<List<SessionManager.AccountSummary>> = AppGraph.session.sessionState
+        .map { it.accounts }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            AppGraph.session.snapshot().accounts,
+        )
+
     val sessionState = AppGraph.session.sessionState
     val settingsState = AppGraph.settings.settingsState
+
+    /** 开发者设置里展示的 FCM 状态。 */
+    val pushDiagnostics = AppGraph.pushRegistration.diagnostics
 
     /** 添加一个 API 服务器到列表（不切换当前服务器）。 */
     fun addServerUrl(url: String) {
@@ -104,6 +114,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             runCatching {
                 AppGraph.session.setServerUrl(url)
+                // 换后端：旧服务器的同步游标与缓存消息都不可复用。
+                runCatching { AppGraph.messageCache.clearAll() }
+                runCatching { AppGraph.chatListCache.clearAll() }
+                ChatListSyncClock.reset()
+                AppGraph.messageSync.reset(clearPersisted = true)
+                AppGraph.conversationWatches.reset()
+                AppGraph.store.clear()
                 AppGraph.engine.reconnectNow()
             }
                 .onSuccess {
@@ -121,6 +138,95 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun dismissMessage() {
         _uiState.value = _uiState.value.copy(message = null)
+    }
+
+    /**
+     * 切换到同一设备上保存的另一个账号。
+     *
+     * 只清理「内存里的旧账号残留」：同步游标、会话监听、内存 store 与实时连接；
+     * **不清消息磁盘缓存**——缓存目录本来就按 host+uid 隔离，切回来还能直接用。
+     */
+    fun switchAccount(key: String, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val target = AppGraph.session.snapshot().accounts.firstOrNull { it.key == key }
+            val ok = runCatching {
+                if (!AppGraph.session.switchAccount(key)) {
+                    false
+                } else {
+                    AppGraph.messageSync.reset(clearPersisted = true)
+                    AppGraph.conversationWatches.reset()
+                    AppGraph.store.clear()
+                    // 换账号后列表要用目标账号自己的缓存：新鲜度归零，重新走一次 restore/回源。
+                    ChatListSyncClock.reset()
+                    AppGraph.engine.reconnectNow()
+                    // 切换后确保后台消息服务仍在运行（WebSocket 与推送都挂在它上面）；
+                    // 服务启动失败不影响切换本身。
+                    runCatching { AppGraph.startMessaging(getApplication()) }
+                    true
+                }
+            }.getOrDefault(false)
+            if (ok) {
+                _uiState.value = _uiState.value.copy(message = getString(R.string.settings_saved))
+                Toast.makeText(
+                    getApplication(),
+                    getString(R.string.accounts_switched, displayName(target)),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } else {
+                _uiState.value = _uiState.value.copy(
+                    message = getString(R.string.accounts_switch_failed),
+                )
+                Toast.makeText(
+                    getApplication(),
+                    getString(R.string.accounts_switch_failed),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+            onDone(ok)
+        }
+    }
+
+    /**
+     * 从本机账号列表移除某个账号（「退出该账号」）。
+     *
+     * 移除当前账号时会话变成未登录，需要同样重建连接；移除其它账号不影响当前登录态，
+     * 所以不做任何重置。
+     */
+    fun removeAccount(key: String) {
+        viewModelScope.launch {
+            val wasActive = AppGraph.session.snapshot().accounts
+                .firstOrNull { it.key == key }?.active == true
+            val remaining = runCatching { AppGraph.session.removeAccount(key) }.getOrDefault(-1)
+            if (remaining < 0) {
+                _uiState.value = _uiState.value.copy(
+                    message = getString(R.string.accounts_switch_failed),
+                )
+                Toast.makeText(
+                    getApplication(),
+                    getString(R.string.accounts_switch_failed),
+                    Toast.LENGTH_SHORT,
+                ).show()
+                return@launch
+            }
+            if (wasActive) {
+                AppGraph.messageSync.reset(clearPersisted = true)
+                AppGraph.conversationWatches.reset()
+                AppGraph.store.clear()
+                ChatListSyncClock.reset()
+                AppGraph.engine.reconnectNow()
+                if (remaining == 0) {
+                    _uiState.value = _uiState.value.copy(loggedOut = true)
+                    return@launch
+                }
+            }
+            _uiState.value = _uiState.value.copy(message = getString(R.string.accounts_removed))
+        }
+    }
+
+    /** 账号显示名：昵称为空时退回占位文案，避免 Toast / 列表出现空白。 */
+    private fun displayName(account: SessionManager.AccountSummary?): String {
+        val name = account?.username?.trim().orEmpty()
+        return name.ifEmpty { getString(R.string.accounts_unknown_user) }
     }
 
     fun setShowAllTab(enabled: Boolean) {
@@ -269,6 +375,18 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { AppGraph.settings.setShowAvatarsInMessages(enabled) }
     }
 
+    fun setCompressImages(enabled: Boolean) {
+        viewModelScope.launch { AppGraph.settings.setCompressImages(enabled) }
+    }
+
+    fun setLinkOpenMode(mode: LinkOpenModeOption) {
+        viewModelScope.launch { AppGraph.settings.setLinkOpenMode(mode.key) }
+    }
+
+    fun setAppLinksEnabled(enabled: Boolean) {
+        viewModelScope.launch { AppGraph.settings.setAppLinksEnabled(enabled) }
+    }
+
     fun setPinnedReactions(reactions: List<String>) {
         viewModelScope.launch { AppGraph.settings.setPinnedReactions(reactions) }
     }
@@ -277,27 +395,47 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { AppGraph.settings.setLogLevel(key) }
     }
 
-    /** 拉取当前用户的好友验证设置。 */
-    fun loadFriendVerification() {
-        if (_friendVerificationState.value.loading) return
+    /** 高级设置：出错时是否把脱敏诊断写入应用日志。 */
+    fun setShowDiagnosticsOnError(enabled: Boolean) {
+        viewModelScope.launch { AppGraph.settings.setShowDiagnosticsOnError(enabled) }
+    }
+
+    /** 生成一份可复制的脱敏诊断（不包含任何凭据或消息内容）。 */
+    fun diagnosticsReport(): String = net.paigu.chahua.data.Diagnostics.format(
+        net.paigu.chahua.data.Diagnostics.collect(),
+    )
+
+    /** 切换推送方式：立即对齐服务端订阅（仅 WebSocket 会退订 FCM）。 */
+    fun setPushMethod(key: String) {
         viewModelScope.launch {
-            _friendVerificationState.value = _friendVerificationState.value.copy(
-                loading = true,
-                message = null,
-            )
-            runCatching { AppGraph.api.friendSettings() }
-                .onSuccess { settings ->
-                    _friendVerificationState.value = FriendVerificationUiState(
-                        mode = settings.mode,
-                        question = settings.question.orEmpty(),
-                    )
+            AppGraph.settings.setPushMethod(key)
+            runCatching { AppGraph.pushRegistration.applyMethod() }
+                .onSuccess {
+                    _uiState.value = _uiState.value.copy(message = getString(R.string.settings_saved))
                 }
                 .onFailure {
-                    _friendVerificationState.value = _friendVerificationState.value.copy(
-                        loading = false,
-                        message = getString(R.string.friend_verification_load_failed),
+                    _uiState.value = _uiState.value.copy(
+                        message = getString(R.string.settings_save_failed, it.message),
                     )
                 }
+        }
+    }
+
+    /** 打开开发者设置时刷新展示状态（复用已缓存令牌，不重复请求 FCM）。 */
+    fun loadPushDiagnostics() {
+        viewModelScope.launch { AppGraph.pushRegistration.refresh(forceTokenFetch = false) }
+    }
+
+    /** 重新拉取 FCM 令牌并刷新展示状态（会触发一次 FCM 注册）。 */
+    fun refreshPushDiagnostics() {
+        viewModelScope.launch { AppGraph.pushRegistration.refresh(forceTokenFetch = true) }
+    }
+
+    /** 用当前令牌重新上报订阅，用于后台订阅被清理后的恢复。 */
+    fun reRegisterPush() {
+        viewModelScope.launch {
+            AppGraph.pushRegistration.registerIfPossible(force = true)
+            AppGraph.pushRegistration.refresh()
         }
     }
 
@@ -308,6 +446,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             runCatching { AppGraph.session.removeServerUrl(url) }
                 .onSuccess {
                     if (wasActive) {
+                        runCatching { AppGraph.messageCache.clearAll() }
+                        runCatching { AppGraph.chatListCache.clearAll() }
+                        ChatListSyncClock.reset()
+                        AppGraph.messageSync.reset(clearPersisted = true)
+                        AppGraph.conversationWatches.reset()
+                        AppGraph.store.clear()
                         AppGraph.engine.reconnectNow()
                         _uiState.value = _uiState.value.copy(
                             message = getString(R.string.settings_saved),
@@ -324,41 +468,6 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
         }
-    }
-
-    /** 保存好友验证设置（mode: direct | need_message | question | forbid）。 */
-    fun saveFriendVerification(mode: String, question: String) {
-        if (_friendVerificationState.value.saving) return
-        viewModelScope.launch {
-            _friendVerificationState.value = _friendVerificationState.value.copy(
-                saving = true,
-                mode = mode,
-                question = question,
-                message = null,
-            )
-            runCatching {
-                AppGraph.api.updateFriendSettings(
-                    mode = mode,
-                    question = if (mode == "question") question.trim() else null,
-                )
-            }
-                .onSuccess {
-                    _friendVerificationState.value = _friendVerificationState.value.copy(
-                        saving = false,
-                        message = getString(R.string.friend_verification_saved),
-                    )
-                }
-                .onFailure {
-                    _friendVerificationState.value = _friendVerificationState.value.copy(
-                        saving = false,
-                        message = getString(R.string.friend_verification_save_failed, it.message),
-                    )
-                }
-        }
-    }
-
-    fun dismissFriendVerificationMessage() {
-        _friendVerificationState.value = _friendVerificationState.value.copy(message = null)
     }
 
     fun loadCacheSize() {
@@ -391,6 +500,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 VideoCache.clearAll()
                 VoiceCache.clearAll()
                 CacheCatalog.clear()
+                AppGraph.messageCache.clearAll()
+                AppGraph.chatListCache.clearAll()
+                ChatListSyncClock.reset()
                 AppGraph.imageLoader.diskCache?.clear()
                 AppGraph.imageLoader.memoryCache?.clear()
                 AppGraph.stableImageLoader.diskCache?.clear()
@@ -526,9 +638,39 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun logout() {
         viewModelScope.launch {
             AppGraph.stopMessaging(getApplication())
+            // 先退订推送再清会话（退订请求需要当前登录态），失败不影响退出。
+            runCatching { AppGraph.pushRegistration.unregister() }
+            val cacheAccount = AppGraph.messageCacheAccount()
+            runCatching { AppGraph.messageCache.clearAccount(cacheAccount) }
+            runCatching { AppGraph.chatListCache.clearAccount(cacheAccount) }
+            ChatListSyncClock.reset()
+            AppGraph.messageSync.reset(clearPersisted = true)
+            AppGraph.conversationWatches.reset()
             AppGraph.session.clear()
             AppGraph.store.clear()
-            _uiState.value = _uiState.value.copy(loggedOut = true)
+            // 退出登录只退出「当前这个账号」：本机还有别的账号时，直接把最近添加的
+            // 那个恢复成登录态，不用回登录页重新输入密码；没有别的账号才跳登录页。
+            val remaining = AppGraph.session.snapshot().accounts
+            val next = remaining.lastOrNull()
+            val switched = next != null &&
+                runCatching { AppGraph.session.switchAccount(next.key) }.getOrDefault(false)
+            if (next != null && switched) {
+                AppGraph.messageSync.reset(clearPersisted = true)
+                AppGraph.conversationWatches.reset()
+                AppGraph.store.clear()
+                AppGraph.engine.reconnectNow()
+                // 退出时先停了后台服务，切到剩余账号后要把它重新拉起来。
+                runCatching { AppGraph.startMessaging(getApplication()) }
+                // 新账号还没有推送订阅，顺手补一次（失败静默，不影响切换）。
+                runCatching { AppGraph.pushRegistration.registerIfPossible(force = true) }
+                Toast.makeText(
+                    getApplication(),
+                    getString(R.string.accounts_switched, displayName(next)),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } else {
+                _uiState.value = _uiState.value.copy(loggedOut = true)
+            }
         }
     }
 

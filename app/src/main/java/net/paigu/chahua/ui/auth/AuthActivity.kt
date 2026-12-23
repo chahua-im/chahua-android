@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +58,7 @@ import net.paigu.chahua.data.AppLocale
 import net.paigu.chahua.R
 import net.paigu.chahua.ui.main.MainActivity
 import net.paigu.chahua.ui.theme.ChahuaTheme
+import net.paigu.chahua.ui.theme.setUpEdgeToEdge
 
 /** 登录页：输入账号密码，通过湿热的api换取 JWT。 */
 class AuthActivity : ComponentActivity() {
@@ -70,12 +70,14 @@ class AuthActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        setUpEdgeToEdge()
         setContent {
             ChahuaTheme {
                 val uiState by viewModel.uiState.collectAsState()
                 LaunchedEffect(uiState.success) {
                     if (uiState.success) {
+                        // 新的登录态：清掉上一次会话失效标记，避免主界面把新会话再次踢回登录页。
+                        AppGraph.store.setSessionInvalidated(null)
                         AppGraph.startMessaging(this@AuthActivity)
                         startActivity(
                             Intent(this@AuthActivity, MainActivity::class.java).addFlags(

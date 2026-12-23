@@ -1,0 +1,17 @@
+<resources>
+    <!-- 多账号切换：同一设备保存多个已登录账号，设置页可直接切换，无需重新输入密码。 -->
+    <string name="accounts_title">Accounts</string>
+    <string name="accounts_switch_hint">Tap an account to switch instantly, no password required.</string>
+    <string name="accounts_add">Add account</string>
+    <string name="accounts_logout_one">Sign out</string>
+    <string name="accounts_logout_one_confirm">Sign out this account?</string>
+    <string name="accounts_logout_one_confirm_body">The saved login for this account will be removed from this device. You will need to sign in again next time.</string>
+    <string name="accounts_current">Current</string>
+    <string name="accounts_switched">Switched to %1$s</string>
+    <string name="accounts_count_hint">%1$d accounts on this device</string>
+    <string name="accounts_row_subtitle">UID: %1$d · %2$s</string>
+    <string name="accounts_unknown_user">Unknown account</string>
+    <string name="accounts_empty">No accounts saved yet</string>
+    <string name="accounts_switch_failed">Could not switch account</string>
+    <string name="accounts_removed">Account signed out</string>
+</resources>

@@ -37,17 +37,20 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Build Release APKs
+      # 签名交给 Gradle 的 signingConfigs（app/build.gradle.kts）：
+      # CI 用同名环境变量把 secrets 传进去，和本机 ~/.gradle/gradle.properties 走同一套逻辑，
+      # 不再手工 zipalign / apksigner 二次签名。变量名见 docs/signing.md。
+      - name: Build signed Release APKs
+        env:
+          CHAHUA_KEYSTORE_FILE: ${{ github.workspace }}/release.jks
+          CHAHUA_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          CHAHUA_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          CHAHUA_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: ./gradlew assembleRelease --no-daemon
 
-      - name: Align, Sign and Verify APKs
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      - name: Verify and collect APKs
         run: |
           set -euo pipefail
-          trap 'rm -f release.jks' EXIT
 
           SDK_DIR="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           if [ -z "$SDK_DIR" ] || [ ! -d "$SDK_DIR/build-tools" ]; then
@@ -56,17 +59,16 @@ jobs:
           fi
 
           BUILD_TOOLS=$(ls "$SDK_DIR/build-tools" | sort -V | tail -n 1)
-          ZIPALIGN="$SDK_DIR/build-tools/$BUILD_TOOLS/zipalign"
           APKSIGNER="$SDK_DIR/build-tools/$BUILD_TOOLS/apksigner"
 
-          if [ ! -x "$ZIPALIGN" ] || [ ! -x "$APKSIGNER" ]; then
-            echo "::error::zipalign or apksigner not found under $SDK_DIR/build-tools/$BUILD_TOOLS"
+          if [ ! -x "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under $SDK_DIR/build-tools/$BUILD_TOOLS"
             exit 1
           fi
 
-          mapfile -t APKS < <(find app/build/outputs/apk -type f -name "*release-unsigned.apk" | sort)
+          mapfile -t APKS < <(find app/build/outputs/apk/release -type f -name "*.apk" | sort)
           if [ ${#APKS[@]} -eq 0 ]; then
-            echo "::error::No unsigned APKs found at app/build/outputs/apk"
+            echo "::error::No APKs found at app/build/outputs/apk/release"
             exit 1
           fi
 
@@ -81,26 +83,7 @@ jobs:
           mkdir -p artifacts
           N=0
           for APK in "${APKS[@]}"; do
-            DIR=$(dirname "$APK")
-            FNAME=$(basename "$APK")
-            BASENAME=${FNAME%-unsigned.apk}
-            ALIGNED="$DIR/${BASENAME}-aligned.apk"
-
-            echo "Processing $APK -> $ALIGNED"
-
-            "$ZIPALIGN" -f -p 4 "$APK" "$ALIGNED"
-
-            "$APKSIGNER" sign \
-              --ks release.jks \
-              --ks-pass "pass:${KEYSTORE_PASSWORD}" \
-              --key-pass "pass:${KEY_PASSWORD}" \
-              --ks-key-alias "${KEY_ALIAS}" \
-              "$ALIGNED"
-
-            "$APKSIGNER" verify --verbose "$ALIGNED" || {
-              echo "::error::apksigner verification failed for $ALIGNED"
-              exit 1
-            }
+            BASENAME=$(basename "$APK" .apk)
 
             # 规范化 ABI 名称（使用 Android 官方 ABI 标识）
             ABI="universal"
@@ -111,6 +94,10 @@ jobs:
               *x86* )                                          ABI="x86" ;;
             esac
 
+            # 产物已由 Gradle 用正式证书签好，这里只验证指纹并归档。
+            echo "Verifying $APK ($ABI)"
+            "$APKSIGNER" verify --print-certs "$APK"
+
             OUTNAME="chahua-release-${VERSION}-${ABI}.apk"
             # 防止 universal（或其他同名）产物互相覆盖
             if [ -e "artifacts/${OUTNAME}" ]; then
@@ -118,7 +105,7 @@ jobs:
             fi
             N=$((N + 1))
 
-            cp "$ALIGNED" "artifacts/${OUTNAME}"
+            cp "$APK" "artifacts/${OUTNAME}"
           done
 
           ls -lah artifacts

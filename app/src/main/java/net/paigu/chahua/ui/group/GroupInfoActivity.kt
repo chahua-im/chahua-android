@@ -6,7 +6,6 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -93,10 +92,12 @@ import net.paigu.chahua.ui.common.AuthAsyncImage
 import net.paigu.chahua.ui.common.UserAvatar
 import net.paigu.chahua.ui.common.UserProfileDialog
 import net.paigu.chahua.ui.common.formatListTime
+import net.paigu.chahua.ui.main.ChatMuteDialog
 import net.paigu.chahua.ui.common.messagePreviewText
 import net.paigu.chahua.ui.media.MediaViewerActivity
 import net.paigu.chahua.ui.theme.ChahuaTheme
 import net.paigu.chahua.ui.theme.LocalAppSettings
+import net.paigu.chahua.ui.theme.setUpEdgeToEdge
 
 class GroupInfoActivity : ComponentActivity() {
 
@@ -116,7 +117,7 @@ class GroupInfoActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        setUpEdgeToEdge()
         val chatId = intent.getStringExtra(EXTRA_CHAT_ID) ?: run {
             finish()
             return
@@ -180,6 +181,17 @@ class GroupInfoActivity : ComponentActivity() {
                             ),
                         )
                     },
+                    onOpenThread = { root ->
+                        startActivity(
+                            ChatActivity.createThreadIntent(
+                                context = this,
+                                chatId = chatId,
+                                title = viewModel.uiState.value.info?.name ?: chatId,
+                                threadRootId = root.id,
+                                replyCount = root.threadInfo?.replyCount ?: 0L,
+                            ),
+                        )
+                    },
                     onLeftGroup = {
                         setResult(RESULT_OK)
                         finish()
@@ -197,6 +209,8 @@ private enum class GroupInfoMode {
     SEARCH,
     SAVED,
     MEMBERS,
+    THREADS,
+    MANAGE,
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -207,6 +221,7 @@ private fun GroupInfoScreen(
     onOpenMessage: (MessageDto) -> Unit,
     onOpenSavedMessage: (SavedMessageDto) -> Unit,
     onOpenMedia: (url: String, kind: String, fileName: String?, sizeBytes: Long) -> Unit,
+    onOpenThread: (MessageDto) -> Unit,
     onLeftGroup: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -217,6 +232,13 @@ private fun GroupInfoScreen(
     var profileUser by remember { mutableStateOf<UserDto?>(null) }
     var showLeaveConfirm by remember { mutableStateOf(false) }
     var muting by remember { mutableStateOf(false) }
+    var showMuteDialog by remember { mutableStateOf(false) }
+    var memberActionsTarget by remember { mutableStateOf<MemberDto?>(null) }
+    var removeTarget by remember { mutableStateOf<MemberDto?>(null) }
+    var showCreateInvite by remember { mutableStateOf(false) }
+    var inviteToSend by remember { mutableStateOf<net.paigu.chahua.data.models.InviteResponse?>(null) }
+    var participantsTarget by remember { mutableStateOf<MessageDto?>(null) }
+    val chats by AppGraph.store.chats.collectAsState()
 
     LaunchedEffect(state.error, state.searchError) {
         (state.error ?: state.searchError)?.let {
@@ -231,6 +253,12 @@ private fun GroupInfoScreen(
         }
         if (mode == GroupInfoMode.MEMBERS && state.members.isEmpty() && !state.membersLoading) {
             viewModel.loadMembers()
+        }
+        if (mode == GroupInfoMode.THREADS && !state.threadsLoaded && !state.loadingThreads) {
+            viewModel.loadThreads(refresh = true)
+        }
+        if (mode == GroupInfoMode.INVITES && state.invites.isEmpty() && !state.loadingInvites) {
+            viewModel.loadInvites()
         }
     }
 
@@ -247,6 +275,8 @@ private fun GroupInfoScreen(
                                 GroupInfoMode.SEARCH -> R.string.group_search
                                 GroupInfoMode.SAVED -> R.string.group_saved
                                 GroupInfoMode.MEMBERS -> R.string.group_members
+                                GroupInfoMode.THREADS -> R.string.group_threads
+                                GroupInfoMode.MANAGE -> R.string.group_manage
                             },
                         ),
                     )
@@ -307,11 +337,10 @@ private fun GroupInfoScreen(
                     onOpenSaved = { mode = GroupInfoMode.SAVED },
                     onOpenMembers = { mode = GroupInfoMode.MEMBERS },
                     onOpenInvites = { mode = GroupInfoMode.INVITES },
+                    onOpenThreads = { mode = GroupInfoMode.THREADS },
+                    onOpenManage = { mode = GroupInfoMode.MANAGE },
                     onToggleMute = {
-                        if (!muting) {
-                            muting = true
-                            viewModel.toggleMute { muting = false }
-                        }
+                        if (!muting) showMuteDialog = true
                     },
                     onLeaveClick = { showLeaveConfirm = true },
                     onOpenMedia = onOpenMedia,
@@ -345,6 +374,27 @@ private fun GroupInfoScreen(
                 state = state,
                 viewModel = viewModel,
                 onOpenMember = { profileUser = it },
+                onMemberActions = { memberActionsTarget = it },
+                modifier = Modifier.padding(padding),
+            )
+            GroupInfoMode.THREADS -> ThreadsContent(
+                state = state,
+                viewModel = viewModel,
+                onOpenThread = { root ->
+                    participantsTarget = null
+                    viewModel.clearParticipants()
+                    onOpenThread(root)
+                },
+                onOpenParticipants = { root ->
+                    viewModel.clearParticipants()
+                    viewModel.loadParticipants(root.id)
+                    participantsTarget = root
+                },
+                modifier = Modifier.padding(padding),
+            )
+            GroupInfoMode.MANAGE -> ManageContent(
+                state = state,
+                viewModel = viewModel,
                 modifier = Modifier.padding(padding),
             )
         }
@@ -378,10 +428,118 @@ private fun GroupInfoScreen(
         )
     }
 
+    if (showMuteDialog) {
+        ChatMuteDialog(
+            mutedUntil = state.info?.mutedUntil,
+            muteOverride = state.info?.muteOverride,
+            busy = muting,
+            onSelect = { mode, duration ->
+                showMuteDialog = false
+                if (!muting) {
+                    muting = true
+                    viewModel.setNotificationMode(mode, duration) { muting = false }
+                }
+            },
+            onDismiss = { showMuteDialog = false },
+        )
+    }
+
     profileUser?.let { user ->
         UserProfileDialog(
             user = user,
             onDismiss = { profileUser = null },
+        )
+    }
+
+    // 成员操作：个人发言限制 / 角色 / 移除。
+    memberActionsTarget?.let { member ->
+        MemberActionsSheet(
+            member = member,
+            canManage = state.info?.canManage == true,
+            busy = state.mutatingUid != null,
+            onSetSpeakingMode = { speakingMode ->
+                viewModel.setMemberSpeakingMode(member.uid, speakingMode) { ok ->
+                    if (ok) memberActionsTarget = null
+                }
+            },
+            onSetRole = { role ->
+                viewModel.setMemberRole(member.uid, role) { ok ->
+                    if (ok) memberActionsTarget = null
+                }
+            },
+            onRemove = {
+                memberActionsTarget = null
+                removeTarget = member
+            },
+            onDismiss = { memberActionsTarget = null },
+        )
+    }
+    removeTarget?.let { member ->
+        RemoveMemberDialog(
+            member = member,
+            onConfirm = { deleteMessages ->
+                removeTarget = null
+                viewModel.removeMember(member.uid, deleteMessages) {}
+            },
+            onDismiss = { removeTarget = null },
+        )
+    }
+
+    if (showCreateInvite) {
+        CreateInviteSheet(
+            state = state,
+            onLoadMembers = { viewModel.loadMembers() },
+            onLoadGroups = { viewModel.loadSelectableGroups() },
+            onCreate = { inviteType, targetUid, requiredChatId, expiresAt ->
+                viewModel.createInvite(
+                    inviteType = inviteType,
+                    targetUid = targetUid,
+                    requiredChatId = requiredChatId,
+                    expiresAt = expiresAt,
+                ) { invite ->
+                    showCreateInvite = false
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.invite_created),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    inviteToSend = invite
+                }
+            },
+            onDismiss = { showCreateInvite = false },
+        )
+    }
+    inviteToSend?.let { invite ->
+        InviteSendSheet(
+            chats = chats,
+            sending = state.sendingInvite,
+            onPick = { chat ->
+                viewModel.sendInviteToChat(invite.id, chat.id) { ok ->
+                    if (ok) {
+                        inviteToSend = null
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.invite_sent),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            },
+            onDismiss = { inviteToSend = null },
+        )
+    }
+    participantsTarget?.let { root ->
+        ThreadParticipantsSheet(
+            state = state,
+            viewModel = viewModel,
+            onOpenProfile = { user ->
+                participantsTarget = null
+                profileUser = user
+            },
+            onDismiss = {
+                participantsTarget = null
+                viewModel.clearParticipants()
+            },
         )
     }
 }

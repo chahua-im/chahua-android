@@ -97,6 +97,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -130,6 +131,7 @@ import kotlin.math.sqrt
 import net.paigu.chahua.BuildConfig
 import net.paigu.chahua.R
 import net.paigu.chahua.data.AppLanguage
+import net.paigu.chahua.data.LinkOpenModeOption
 import net.paigu.chahua.data.FontSizeOption
 import net.paigu.chahua.data.LogLevelOption
 import net.paigu.chahua.data.SessionManager
@@ -151,9 +153,20 @@ import java.util.Locale
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 class SettingsFragment : Fragment() {
+
+    companion object {
+        /** 由 MainActivity 传入的初始页名（`SettingsPage.name`），用于深链直达。 */
+        const val ARG_INITIAL_PAGE = "initial_page"
+    }
+
     private val viewModel: SettingsViewModel by viewModels()
     private val stickersViewModel: StickersViewModel by viewModels()
     private val savedMessagesViewModel: SavedMessagesViewModel by viewModels()
+    private val privacyViewModel: PrivacyViewModel by viewModels()
+    private val notificationSettingsViewModel: NotificationSettingsViewModel by viewModels()
+    private val chatSettingsViewModel: ChatSettingsViewModel by viewModels()
+    private val stickerDiscoveryViewModel: StickerDiscoveryViewModel by viewModels()
+    private val logViewerViewModel: LogViewerViewModel by viewModels()
 
     override fun onCreateView(
         inflater: android.view.LayoutInflater,
@@ -164,6 +177,10 @@ class SettingsFragment : Fragment() {
             SplitController.getInstance(requireContext()).splitSupportStatus ==
                 SplitController.SplitSupportStatus.SPLIT_AVAILABLE
         val host = activity as? MainActivity
+        // 深链直达时由 MainActivity 通过 arguments 指定初始页；未知页名回落主页。
+        val initialPage = arguments?.getString(ARG_INITIAL_PAGE)
+            ?.let { name -> runCatching { SettingsPage.valueOf(name) }.getOrNull() }
+            ?: SettingsPage.HOME
 
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -176,6 +193,11 @@ class SettingsFragment : Fragment() {
                             viewModel = viewModel,
                             stickersViewModel = stickersViewModel,
                             savedMessagesViewModel = savedMessagesViewModel,
+                            privacyViewModel = privacyViewModel,
+                            notificationSettingsViewModel = notificationSettingsViewModel,
+                            chatSettingsViewModel = chatSettingsViewModel,
+                            stickerDiscoveryViewModel = stickerDiscoveryViewModel,
+                            logViewerViewModel = logViewerViewModel,
                             onLoggedOut = {
                                 startActivity(
                                     Intent(requireContext(), AuthActivity::class.java).addFlags(
@@ -183,6 +205,12 @@ class SettingsFragment : Fragment() {
                                     ),
                                 )
                             },
+                            onAddAccount = {
+                                // 新增账号只需要打开登录页；登录成功后 AuthActivity 会以新账号
+                                // 回到主界面，旧账号仍留在本机账号列表里。
+                                startActivity(Intent(requireContext(), AuthActivity::class.java))
+                            },
+                            initialPage = initialPage,
                         )
                     }
                     if (wideFallback) {
@@ -206,9 +234,10 @@ class SettingsFragment : Fragment() {
     }
 }
 
-private enum class SettingsPage(val titleRes: Int) {
+internal enum class SettingsPage(val titleRes: Int) {
     HOME(R.string.tab_settings),
     GENERAL(R.string.settings_general),
+    CHAT(R.string.settings_chat),
     SAVED_MESSAGES(R.string.settings_saved_messages),
     CACHE(R.string.settings_cache),
     CACHE_FILES(R.string.settings_cache_files_title),
@@ -216,9 +245,18 @@ private enum class SettingsPage(val titleRes: Int) {
     APPEARANCE(R.string.settings_appearance),
     STICKERS(R.string.settings_emoji_stickers),
     STICKER_PACK(R.string.settings_emoji_stickers),
+    STICKER_DISCOVERY(R.string.sticker_discovery_title),
     NOTIFICATIONS(R.string.settings_notifications),
     FRIEND_VERIFICATION(R.string.settings_friend_verification),
+    NOTIFICATION_CATEGORY(R.string.settings_notifications),
+    ADVANCED(R.string.settings_advanced),
+    PRIVACY(R.string.settings_privacy),
+    BLOCKED_USERS(R.string.privacy_blocked_users),
+    PRESENCE(R.string.privacy_presence),
+    READ_RECEIPTS(R.string.privacy_receipts_title),
     DEVELOPER(R.string.settings_developer),
+    APP_LOGS(R.string.dev_app_logs),
+    NETWORK_LOGS(R.string.dev_network_logs),
 }
 
 @Composable
@@ -226,18 +264,33 @@ private fun SettingsScreen(
     viewModel: SettingsViewModel,
     stickersViewModel: StickersViewModel,
     savedMessagesViewModel: SavedMessagesViewModel,
+    privacyViewModel: PrivacyViewModel,
+    notificationSettingsViewModel: NotificationSettingsViewModel,
+    chatSettingsViewModel: ChatSettingsViewModel,
+    stickerDiscoveryViewModel: StickerDiscoveryViewModel,
+    logViewerViewModel: LogViewerViewModel,
     onLoggedOut: () -> Unit,
+    onAddAccount: () -> Unit,
+    /** 深链直达：进入设置页时直接落到这一页（`/chats/saved` → 收藏消息）。 */
+    initialPage: SettingsPage = SettingsPage.HOME,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val sessionState by viewModel.sessionState.collectAsState(initial = SessionManager.SessionState())
+    val accounts by viewModel.accountsState.collectAsState()
     val settings by viewModel.settingsState.collectAsState(initial = AppGraph.settings.snapshot())
     val updateState by viewModel.updateState.collectAsState()
     val context = LocalContext.current
 
-    var pageName by rememberSaveable { mutableStateOf(SettingsPage.HOME.name) }
+    var pageName by rememberSaveable { mutableStateOf(initialPage.name) }
     var selectedPackId by rememberSaveable { mutableStateOf<String?>(null) }
+    var notificationCategory by rememberSaveable { mutableStateOf(NotificationCategory.GROUP) }
+    // 账号切换底部弹窗的显隐（点设置主页的账号卡片打开）。
+    var accountSwitcherOpen by rememberSaveable { mutableStateOf(false) }
 
-    val page = remember(pageName) { SettingsPage.valueOf(pageName) }
+    // 页面名来自 rememberSaveable：升级后枚举项可能变化，未知值回落到主页而不是崩溃。
+    val page = remember(pageName) {
+        runCatching { SettingsPage.valueOf(pageName) }.getOrDefault(SettingsPage.HOME)
+    }
     // BackHandler 的回调可能捕获到旧的一次组合，这里始终读取最新页面状态。
     val currentPage by rememberUpdatedState(page)
 
@@ -254,12 +307,19 @@ private fun SettingsScreen(
     fun navigateBack() {
         when (currentPage) {
             SettingsPage.GENERAL,
+            SettingsPage.CHAT,
             SettingsPage.APPEARANCE,
             SettingsPage.SAVED_MESSAGES,
             SettingsPage.STICKERS,
             SettingsPage.NOTIFICATIONS,
-            SettingsPage.FRIEND_VERIFICATION,
+            SettingsPage.PRIVACY,
+            SettingsPage.ADVANCED,
             SettingsPage.DEVELOPER -> navigate(SettingsPage.HOME)
+            SettingsPage.NOTIFICATION_CATEGORY -> navigate(SettingsPage.NOTIFICATIONS)
+            SettingsPage.FRIEND_VERIFICATION,
+            SettingsPage.BLOCKED_USERS,
+            SettingsPage.PRESENCE,
+            SettingsPage.READ_RECEIPTS -> navigate(SettingsPage.PRIVACY)
             SettingsPage.CACHE,
             SettingsPage.LANGUAGE -> navigate(SettingsPage.GENERAL)
             SettingsPage.CACHE_FILES -> navigate(SettingsPage.CACHE)
@@ -267,6 +327,9 @@ private fun SettingsScreen(
                 selectedPackId = null
                 navigate(SettingsPage.STICKERS)
             }
+            SettingsPage.STICKER_DISCOVERY -> navigate(SettingsPage.STICKERS)
+            SettingsPage.APP_LOGS,
+            SettingsPage.NETWORK_LOGS -> navigate(SettingsPage.DEVELOPER)
             SettingsPage.HOME -> Unit
         }
     }
@@ -275,6 +338,11 @@ private fun SettingsScreen(
         enabled = currentPage != SettingsPage.HOME,
         onBack = ::navigateBack,
     )
+
+    // 每个设置子页面的滚动位置按页面名保存：返回上一页时恢复原来的滚动位置，
+    // 而不是重新从顶部开始。页面参数（贴纸包、通知分类）不参与 key，
+    // 因为进入这些页面必然经过它们的上级页面，不会出现同名页面互相覆盖。
+    val pageStateHolder = rememberSaveableStateHolder()
 
     AnimatedContent(
         targetState = page,
@@ -286,29 +354,60 @@ private fun SettingsScreen(
         },
         label = "settingsPage",
     ) { targetPage ->
+        pageStateHolder.SaveableStateProvider(targetPage.name) {
         when (targetPage) {
-        SettingsPage.HOME -> HomeScreen(
-            sessionState = sessionState,
-            developerEnabled = settings.developerEnabled,
-            onOpenGeneral = { navigate(SettingsPage.GENERAL) },
-            onOpenSavedMessages = { navigate(SettingsPage.SAVED_MESSAGES) },
-            onOpenAppearance = { navigate(SettingsPage.APPEARANCE) },
-            onOpenStickers = { navigate(SettingsPage.STICKERS) },
-            onOpenNotifications = { navigate(SettingsPage.NOTIFICATIONS) },
-            onOpenFriendVerification = { navigate(SettingsPage.FRIEND_VERIFICATION) },
-            onOpenDeveloper = { navigate(SettingsPage.DEVELOPER) },
-            onRevealDeveloper = { viewModel.setDeveloperEnabled(true) },
-            onLogout = viewModel::logout,
-        )
+        SettingsPage.HOME -> {
+            HomeScreen(
+                sessionState = sessionState,
+                developerEnabled = settings.developerEnabled,
+                onOpenGeneral = { navigate(SettingsPage.GENERAL) },
+                onOpenChatSettings = { navigate(SettingsPage.CHAT) },
+                onOpenSavedMessages = { navigate(SettingsPage.SAVED_MESSAGES) },
+                onOpenAppearance = { navigate(SettingsPage.APPEARANCE) },
+                onOpenStickers = { navigate(SettingsPage.STICKERS) },
+                onOpenNotifications = { navigate(SettingsPage.NOTIFICATIONS) },
+                onOpenPrivacy = { navigate(SettingsPage.PRIVACY) },
+                onOpenAdvanced = { navigate(SettingsPage.ADVANCED) },
+                onOpenDeveloper = { navigate(SettingsPage.DEVELOPER) },
+                onRevealDeveloper = { viewModel.setDeveloperEnabled(true) },
+                onAccountClick = { accountSwitcherOpen = true },
+                onLogout = viewModel::logout,
+            )
+            if (accountSwitcherOpen) {
+                AccountSwitcherSheet(
+                    accounts = accounts,
+                    currentKey = sessionState.accounts.firstOrNull { it.active }?.key,
+                    onSelect = { key ->
+                        // 切换成功后收起弹窗；失败时保留弹窗，Toast 由 ViewModel 统一提示。
+                        viewModel.switchAccount(key) { ok ->
+                            if (ok) accountSwitcherOpen = false
+                        }
+                    },
+                    onRemove = { key -> viewModel.removeAccount(key) },
+                    onAddAccount = {
+                        // 新增账号：打开登录页，登录成功后以新账号身份回到主界面。
+                        accountSwitcherOpen = false
+                        onAddAccount()
+                    },
+                    onManage = {
+                        // 管理已经内联到每行的「退出该账号」，不单独开管理页。
+                    },
+                    onDismiss = { accountSwitcherOpen = false },
+                )
+            }
+        }
         SettingsPage.GENERAL -> GeneralScreen(
             currentLanguage = AppLanguage.from(settings.language),
             enterToSend = settings.enterToSend,
             showAvatarsInMessages = settings.showAvatarsInMessages,
+            compressImages = settings.compressImages,
             replyWithMention = settings.replyWithMention,
             tapTitleToScrollTop = settings.tapTitleToScrollTop,
             plusOneEnabled = settings.plusOneEnabled,
             videoPrecacheEnabled = settings.videoPrecacheEnabled,
             videoPrecacheOnMetered = settings.videoPrecacheOnMetered,
+            linkOpenMode = LinkOpenModeOption.from(settings.linkOpenMode),
+            appLinksEnabled = settings.appLinksEnabled,
             updateState = updateState,
             onCheckForUpdates = viewModel::checkForUpdates,
             onDismissUpdateDialog = viewModel::dismissUpdateDialog,
@@ -318,11 +417,18 @@ private fun SettingsScreen(
             onOpenCache = { navigate(SettingsPage.CACHE) },
             onEnterToSendChange = viewModel::setEnterToSend,
             onShowAvatarsInMessagesChange = viewModel::setShowAvatarsInMessages,
+            onCompressImagesChange = viewModel::setCompressImages,
             onReplyWithMentionChange = viewModel::setReplyWithMention,
             onTapTitleToScrollTopChange = viewModel::setTapTitleToScrollTop,
             onPlusOneEnabledChange = viewModel::setPlusOneEnabled,
             onVideoPrecacheEnabledChange = viewModel::setVideoPrecacheEnabled,
             onVideoPrecacheOnMeteredChange = viewModel::setVideoPrecacheOnMetered,
+            onLinkOpenModeChange = viewModel::setLinkOpenMode,
+            onAppLinksEnabledChange = viewModel::setAppLinksEnabled,
+        )
+        SettingsPage.CHAT -> ChatSettingsScreen(
+            viewModel = chatSettingsViewModel,
+            onBack = { navigate(SettingsPage.HOME) },
         )
         SettingsPage.SAVED_MESSAGES -> SavedMessagesScreen(
             viewModel = savedMessagesViewModel,
@@ -394,6 +500,7 @@ private fun SettingsScreen(
                 selectedPackId = packId
                 navigate(SettingsPage.STICKER_PACK)
             },
+            onOpenDiscovery = { navigate(SettingsPage.STICKER_DISCOVERY) },
         )
         SettingsPage.STICKER_PACK -> {
             val packId = selectedPackId
@@ -411,16 +518,58 @@ private fun SettingsScreen(
                 )
             }
         }
+        SettingsPage.STICKER_DISCOVERY -> StickerDiscoveryScreen(
+            viewModel = stickerDiscoveryViewModel,
+            onOpenPack = { packId ->
+                selectedPackId = packId
+                navigate(SettingsPage.STICKER_PACK)
+            },
+            onBack = { navigate(SettingsPage.STICKERS) },
+        )
         SettingsPage.NOTIFICATIONS -> NotificationsScreen(
             settings = settings,
+            notificationViewModel = notificationSettingsViewModel,
             onNotificationsEnabledChange = viewModel::setNotificationsEnabled,
             onPersistentNotificationEnabledChange = viewModel::setPersistentNotificationEnabled,
             onRequestIgnoreBatteryOptimization = viewModel::requestIgnoreBatteryOptimization,
+            onOpenCategory = { kind ->
+                notificationCategory = kind
+                navigate(SettingsPage.NOTIFICATION_CATEGORY)
+            },
             onBack = { navigate(SettingsPage.HOME) },
         )
+        SettingsPage.NOTIFICATION_CATEGORY -> NotificationCategoryScreen(
+            kind = notificationCategory,
+            viewModel = notificationSettingsViewModel,
+            onBack = { navigate(SettingsPage.NOTIFICATIONS) },
+        )
         SettingsPage.FRIEND_VERIFICATION -> FriendVerificationScreen(
+            viewModel = privacyViewModel,
+            onBack = { navigate(SettingsPage.PRIVACY) },
+        )
+        SettingsPage.ADVANCED -> AdvancedSettingsScreen(
             viewModel = viewModel,
             onBack = { navigate(SettingsPage.HOME) },
+        )
+        SettingsPage.PRIVACY -> PrivacyScreen(
+            viewModel = privacyViewModel,
+            onOpenBlocks = { navigate(SettingsPage.BLOCKED_USERS) },
+            onOpenFriendVerification = { navigate(SettingsPage.FRIEND_VERIFICATION) },
+            onOpenPresence = { navigate(SettingsPage.PRESENCE) },
+            onOpenReceipts = { navigate(SettingsPage.READ_RECEIPTS) },
+            onBack = { navigate(SettingsPage.HOME) },
+        )
+        SettingsPage.BLOCKED_USERS -> BlockedUsersScreen(
+            viewModel = privacyViewModel,
+            onBack = { navigate(SettingsPage.PRIVACY) },
+        )
+        SettingsPage.PRESENCE -> PresenceSettingsScreen(
+            viewModel = privacyViewModel,
+            onBack = { navigate(SettingsPage.PRIVACY) },
+        )
+        SettingsPage.READ_RECEIPTS -> ReadReceiptSettingsScreen(
+            viewModel = privacyViewModel,
+            onBack = { navigate(SettingsPage.PRIVACY) },
         )
         SettingsPage.DEVELOPER -> DeveloperScreen(
             viewModel = viewModel,
@@ -431,7 +580,18 @@ private fun SettingsScreen(
                 viewModel.setDeveloperEnabled(false)
                 navigate(SettingsPage.HOME)
             },
+            onOpenAppLogs = { navigate(SettingsPage.APP_LOGS) },
+            onOpenNetworkLogs = { navigate(SettingsPage.NETWORK_LOGS) },
         )
+        SettingsPage.APP_LOGS -> AppLogViewerScreen(
+            viewModel = logViewerViewModel,
+            onBack = { navigate(SettingsPage.DEVELOPER) },
+        )
+        SettingsPage.NETWORK_LOGS -> NetworkLogViewerScreen(
+            viewModel = logViewerViewModel,
+            onBack = { navigate(SettingsPage.DEVELOPER) },
+        )
+        }
         }
     }
 }

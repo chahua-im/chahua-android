@@ -8,10 +8,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.View
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.graphics.Insets
+import androidx.core.os.bundleOf
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.compose.runtime.getValue
@@ -19,7 +19,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
+import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import androidx.window.embedding.SplitController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -30,6 +32,7 @@ import net.paigu.chahua.core.BatteryOptimization
 import net.paigu.chahua.data.AppLocale
 import net.paigu.chahua.data.UpdateChecker
 import net.paigu.chahua.ui.theme.ChahuaTheme
+import net.paigu.chahua.ui.theme.setUpEdgeToEdge
 
 /**
  * 主框架：底部导航栏（聊天 / 设置），内容区由两个 Fragment 承载。
@@ -57,7 +60,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        setUpEdgeToEdge()
         setContentView(R.layout.activity_main)
 
         // 全局底栏可见时，Fragment 内容区不会延伸到系统导航栏后面；
@@ -80,6 +83,13 @@ class MainActivity : FragmentActivity() {
 
         if (savedInstanceState != null) {
             selectedTab = savedInstanceState.getInt(KEY_SELECTED_TAB, 0)
+        }
+        // 深链直达设置子页（例如 /chats/saved → 收藏消息）：切到设置 tab 并指定初始页。
+        // 只认首次创建，旋转重建时沿用已保存的 Fragment 状态。
+        val initialSettingsPage = intent?.getStringExtra(EXTRA_SETTINGS_PAGE)
+            ?.takeIf { it.isNotBlank() && savedInstanceState == null }
+        if (initialSettingsPage != null) {
+            selectedTab = 1
         }
 
         findViewById<ComposeView>(R.id.main_bottom_bar).setContent {
@@ -117,7 +127,7 @@ class MainActivity : FragmentActivity() {
         // 容器来自 XML，Activity 恢复时 FragmentManager 会自动还原 Fragment；
         // 首次启动才手动提交初始 Fragment（不做转场动画，主界面直接出现）。
         if (savedInstanceState == null) {
-            showFragment(selectedTab, animate = false)
+            showFragment(selectedTab, animate = false, initialPage = initialSettingsPage)
         }
         updateBottomBarVisibility()
 
@@ -141,6 +151,20 @@ class MainActivity : FragmentActivity() {
         AppGraph.startMessaging(this)
         // 进入 App 后立即在后台预热当前账号的表情包，表情面板打开即可秒显。
         AppGraph.startStickerPrecache()
+        // 登录态下补齐 FCM 推送订阅，进程被回收后仍能收到新消息通知。
+        AppGraph.registerPushNotifications()
+
+        // 服务端撤销会话（session.invalidated）后，清空任务栈回到登录页：
+        // 否则后续 REST 全部 401，界面却停留在主界面。
+        lifecycleScope.launch {
+            AppGraph.store.sessionInvalidated.collect { reason ->
+                if (reason == null || isFinishing || isDestroyed) return@collect
+                val intent = Intent(this@MainActivity, net.paigu.chahua.ui.auth.AuthActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                startActivity(intent)
+                finish()
+            }
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -159,8 +183,16 @@ class MainActivity : FragmentActivity() {
         updateBottomBarVisibility()
     }
 
-    private fun showFragment(tab: Int, animate: Boolean = true) {
-        val fragment = if (tab == 0) ChatFragment() else SettingsFragment()
+    private fun showFragment(tab: Int, animate: Boolean = true, initialPage: String? = null) {
+        val fragment: Fragment = if (tab == 0) {
+            ChatFragment()
+        } else {
+            SettingsFragment().apply {
+                if (initialPage != null) {
+                    arguments = bundleOf(SettingsFragment.ARG_INITIAL_PAGE to initialPage)
+                }
+            }
+        }
         supportFragmentManager
             .beginTransaction()
             .apply {
@@ -243,5 +275,12 @@ class MainActivity : FragmentActivity() {
 
     companion object {
         private const val KEY_SELECTED_TAB = "selected_tab"
+
+        /**
+         * 深链直达设置子页：值是 `SettingsPage.name`（例如 `SAVED_MESSAGES`）。
+         *
+         * 目前由 `/chats/saved` 使用：Splash 解析到收藏消息后带着它拉起主界面。
+         */
+        const val EXTRA_SETTINGS_PAGE = "settings_page"
     }
 }

@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
@@ -41,13 +42,55 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <!-- App Links 的宿主：`activity-alias` 指向 SplashActivity，路由逻辑完全复用。
+             单独拆一个别名组件是为了让设置里的「允许浏览器打开茶话链接」开关可以只禁用这组
+             过滤器——Android 只能按组件禁用 intent-filter，过滤器挂在 SplashActivity 上就
+             只能连启动器一起关掉。禁用后系统解析不到本 App，浏览器点链接直接打开网页。 -->
+        <activity-alias
+            android:name=".ui.splash.DeepLinkEntry"
+            android:targetActivity=".ui.splash.SplashActivity"
+            android:exported="true"
+            android:label="@string/app_name">
+            <!-- App Links：站内链接直接进 App（页面域 chahua.app，需部署
+                 https://chahua.app/.well-known/assetlinks.json 才能免去选择浏览器）。
+                 覆盖消息永久链接 /m/、Web 端会话深链 /chats/chat/、收藏 /chats/saved
+                 与登录落地页 /landing。邀请链接 /chats/join/ 由 InviteRedeemActivity
+                 单独声明，避免同一路径被两个组件抢答（会出现二选一弹窗）。 -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="chahua.app"
+                    android:pathPrefix="/m/" />
+                <data
+                    android:scheme="https"
+                    android:host="chahua.app"
+                    android:pathPrefix="/chats/chat/" />
+                <data
+                    android:scheme="https"
+                    android:host="chahua.app"
+                    android:pathPrefix="/chats/saved" />
+                <data
+                    android:scheme="https"
+                    android:host="chahua.app"
+                    android:pathPrefix="/landing" />
+            </intent-filter>
+            <!-- 登录链接的兜底 scheme：App Links 未验证（或链接是从别的 App、
+                 聊天窗口点开）时，`chahua://landing?token=…` 也能把登录态送进来。
+                 令牌必须形如 JWT，且由服务端校验通过后才落盘。 -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="*" android:pathPrefix="/m/" />
+                <data
+                    android:scheme="chahua"
+                    android:host="landing" />
             </intent-filter>
-        </activity>
+        </activity-alias>
 
         <activity
             android:name=".ui.auth.AuthActivity"
@@ -78,13 +121,83 @@
             android:theme="@style/Theme.HelloWorldChahua"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- 邀请兑换页：原本只由站内打开，现在同时作为 /chats/join/ 的 App Links 入口，
+             所以必须 exported；页面只读取 intent.data / EXTRA_INVITE_CODE 预填邀请码，
+             兑换仍要用户手动确认，未登录时由接口返回错误提示，不会崩溃。 -->
         <activity
             android:name=".ui.invite.InviteRedeemActivity"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/app_name"
             android:resizeableActivity="true"
             android:theme="@style/Theme.HelloWorldChahua"
-            android:windowSoftInputMode="adjustResize" />
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="chahua.app"
+                    android:pathPrefix="/chats/join/" />
+            </intent-filter>
+        </activity>
+
+        <!-- 系统分享接收端：其它应用「分享」过来的文本 / 图片 / 视频 / 文件，
+             选一个会话后直接投递并退出。 -->
+        <activity
+            android:name=".ui.share.ShareReceiverActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="@string/share_pick_chat_title"
+            android:theme="@style/Theme.HelloWorldChahua"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <!-- 「打开方式」入口：不少应用（文件管理器、QQ 的文件详情、各种校验工具）不是
+                 分享文件，而是发 ACTION_VIEW + content:// 让用户挑一个应用打开。
+                 没有这组过滤器时茶话不会出现在那个列表里，只能走分享面板。
+                 只登记常见的媒体/文档类型，避免出现在“打开安装包”之类不相干的候选里。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:scheme="content"
+                    android:mimeType="image/*" />
+                <data
+                    android:scheme="content"
+                    android:mimeType="video/*" />
+                <data
+                    android:scheme="content"
+                    android:mimeType="audio/*" />
+                <data
+                    android:scheme="content"
+                    android:mimeType="application/*" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".ui.chat.ForwardedRecordsActivity"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.HelloWorldChahua" />
 
         <activity
             android:name=".ui.media.MediaViewerActivity"
@@ -119,6 +232,39 @@
             android:name=".service.ChatMessagingService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- 划卡 / 开机 / 升级后把后台消息 Service 拉回来，避免本地推送静默失效。 -->
+        <receiver
+            android:name=".service.MessagingRestartReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".service.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
+
+        <!-- FCM：进程被系统回收时的后台推送兜底通道。 -->
+        <service
+            android:name=".service.FcmMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="chat_messages" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_notification_mono" />
 
     </application>
 

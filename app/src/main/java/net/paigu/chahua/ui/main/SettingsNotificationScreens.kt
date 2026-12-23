@@ -11,7 +11,6 @@ import android.os.Bundle
 import android.provider.Settings as AndroidSettings
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -55,9 +54,10 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -72,8 +72,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -150,12 +148,15 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 @Composable
 internal fun NotificationsScreen(
     settings: net.paigu.chahua.data.AppSettings,
+    notificationViewModel: NotificationSettingsViewModel,
     onNotificationsEnabledChange: (Boolean) -> Unit,
     onPersistentNotificationEnabledChange: (Boolean) -> Unit,
     onRequestIgnoreBatteryOptimization: () -> Unit,
+    onOpenCategory: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val notificationState by notificationViewModel.uiState.collectAsState()
     var permissionGranted by remember { mutableStateOf(false) }
     var batteryOptimizationIgnored by remember {
         mutableStateOf(BatteryOptimization.isIgnoringBatteryOptimizations(context))
@@ -163,6 +164,9 @@ internal fun NotificationsScreen(
 
     LaunchedEffect(Unit) {
         permissionGranted = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        notificationViewModel.loadDefaults()
+        notificationViewModel.loadCategory(NotificationCategory.DM)
+        notificationViewModel.loadCategory(NotificationCategory.GROUP)
     }
     // 从系统授权框返回后刷新电池优化状态。
     LifecycleResumeEffect(Unit) {
@@ -189,6 +193,7 @@ internal fun NotificationsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
         ) {
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -217,6 +222,27 @@ internal fun NotificationsScreen(
                         onCheckedChange = onNotificationsEnabledChange,
                     )
                 }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.notification_chat_section),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Card(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                NotificationCategorySummaryRow(
+                    kind = NotificationCategory.DM,
+                    title = stringResource(R.string.notification_category_direct),
+                    state = notificationState,
+                    onClick = { onOpenCategory(NotificationCategory.DM) },
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                NotificationCategorySummaryRow(
+                    kind = NotificationCategory.GROUP,
+                    title = stringResource(R.string.notification_category_group),
+                    state = notificationState,
+                    onClick = { onOpenCategory(NotificationCategory.GROUP) },
+                )
             }
             Spacer(modifier = Modifier.height(16.dp))
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -342,157 +368,71 @@ internal fun NotificationsScreen(
     }
 }
 
-/** 好友验证设置：参照 wetty-chat-mobile 的 friend-verification 页。 */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * 通知分类摘要行：账号默认开关状态 + 例外数量。
+ *
+ * 例外数量用服务端分页返回的 `totalCount`，不是已加载行数。
+ */
 @Composable
-internal fun FriendVerificationScreen(
-    viewModel: SettingsViewModel,
-    onBack: () -> Unit,
+private fun NotificationCategorySummaryRow(
+    kind: String,
+    title: String,
+    state: NotificationSettingsUiState,
+    onClick: () -> Unit,
 ) {
-    val state by viewModel.friendVerificationState.collectAsState()
-    val context = LocalContext.current
-    var mode by rememberSaveable { mutableStateOf("direct") }
-    var question by rememberSaveable { mutableStateOf("") }
-    var loaded by rememberSaveable { mutableStateOf(false) }
-    var loadStarted by rememberSaveable { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        loadStarted = true
-        viewModel.loadFriendVerification()
+    val defaults = state.defaults
+    val enabled = if (kind == NotificationCategory.GROUP) {
+        defaults?.muteGroupChatsByDefault == false
+    } else {
+        defaults?.muteDirectChatsByDefault == false
     }
-    LaunchedEffect(state.loading, loadStarted) {
-        if (loadStarted && !state.loading && !loaded) {
-            mode = state.mode
-            question = state.question
-            loaded = true
+    val category = state.category(kind)
+    val subtitle = buildString {
+        when {
+            defaults == null && state.defaultsLoading -> append(stringResource(R.string.settings_loading))
+            defaults == null -> append(stringResource(R.string.privacy_load_failed))
+            enabled -> append(stringResource(R.string.notification_always_on))
+            else -> append(stringResource(R.string.notification_always_off))
         }
-    }
-    LaunchedEffect(state.message) {
-        state.message?.let {
-            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
-            viewModel.dismissFriendVerificationMessage()
+        if (category.totalCount > 0) {
+            append(" · ")
+            append(stringResource(R.string.notification_exception_count, category.totalCount))
         }
     }
 
-    val modes = listOf("direct", "need_message", "question", "forbid")
-    val questionInvalid = mode == "question" && question.trim().isEmpty()
-    val canSave = !state.loading && !state.saving && !questionInvalid
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.settings_friend_verification)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.settings_back),
-                        )
-                    }
-                },
-                actions = {
-                    TextButton(
-                        onClick = { viewModel.saveFriendVerification(mode, question) },
-                        enabled = canSave,
-                    ) {
-                        if (state.saving) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                            )
-                        } else {
-                            Text(stringResource(R.string.friend_verification_save))
-                        }
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-        ) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                modes.forEachIndexed { index, option ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = !state.loading && !state.saving) {
-                                mode = option
-                            }
-                            .padding(horizontal = 8.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = mode == option,
-                            onClick = {
-                                mode = option
-                            },
-                            enabled = !state.loading && !state.saving,
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(
-                                when (option) {
-                                    "direct" -> R.string.friend_verification_mode_direct
-                                    "need_message" -> R.string.friend_verification_mode_need_message
-                                    "question" -> R.string.friend_verification_mode_question
-                                    else -> R.string.friend_verification_mode_forbid
-                                },
-                            ),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                    }
-                    if (index < modes.lastIndex) {
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = if (kind == NotificationCategory.GROUP) {
+                Icons.Filled.Group
+            } else {
+                Icons.Filled.Person
+            },
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(modifier = Modifier.width(16.dp))
+        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = stringResource(
-                    when (mode) {
-                        "direct" -> R.string.friend_verification_desc_direct
-                        "need_message" -> R.string.friend_verification_desc_need_message
-                        "question" -> R.string.friend_verification_desc_question
-                        else -> R.string.friend_verification_desc_forbid
-                    },
-                ),
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-
-            if (mode == "question") {
-                Spacer(modifier = Modifier.height(20.dp))
-                Text(
-                    text = stringResource(R.string.friend_verification_question_label),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = question,
-                    onValueChange = { question = it.take(100) },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = {
-                        Text(stringResource(R.string.friend_verification_question_hint))
-                    },
-                    enabled = !state.loading && !state.saving,
-                    supportingText = {
-                        if (questionInvalid) {
-                            Text(
-                                text = stringResource(R.string.friend_verification_question_required),
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    },
-                    minLines = 2,
-                )
-            }
         }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

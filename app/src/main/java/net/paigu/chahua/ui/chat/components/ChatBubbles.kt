@@ -3,9 +3,9 @@ package net.paigu.chahua.ui.chat.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.net.Uri
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -42,9 +43,12 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -56,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,9 +79,10 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntRect
@@ -87,16 +93,18 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.launch
 import net.paigu.chahua.R
-import net.paigu.chahua.core.AppGraph
 import net.paigu.chahua.core.ImageCacheGroup
 import net.paigu.chahua.data.FontSizeOption
 import net.paigu.chahua.data.DownloadKind
 import net.paigu.chahua.data.DownloadManager
 import net.paigu.chahua.data.DownloadStatus
 import net.paigu.chahua.data.DownloadTask
+import net.paigu.chahua.data.SessionManager
 import net.paigu.chahua.data.models.AttachmentDto
 import net.paigu.chahua.data.models.MessageDto
 import net.paigu.chahua.data.models.UserDto
+import net.paigu.chahua.data.models.canForward
+import net.paigu.chahua.data.models.canSelect
 import net.paigu.chahua.ui.chat.ChatItem
 import net.paigu.chahua.ui.chat.MessageActionItem
 import net.paigu.chahua.ui.chat.MessageActionMenu
@@ -109,9 +117,8 @@ import net.paigu.chahua.ui.common.markdown.rememberChatMarkdownText
 import net.paigu.chahua.ui.common.renderMentionsAsText
 import net.paigu.chahua.ui.media.MediaViewerItem
 import net.paigu.chahua.ui.main.formatBytes
+import net.paigu.chahua.ui.share.DeepLinks
 import net.paigu.chahua.ui.theme.LocalAppSettings
-import java.nio.ByteBuffer
-import java.util.Base64
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -147,17 +154,50 @@ internal fun MessageBubble(
     onSaveMessage: () -> Unit,
     onPinMessage: () -> Unit,
     onFavoriteSticker: (Boolean) -> Unit,
+    /** 把图片消息存为贴纸（服务端复用附件原图）。 */
+    onSaveAsSticker: () -> Unit,
+    /** 私聊双方都能置顶；群聊只有管理员能置顶。 */
+    canPin: Boolean = isAdmin,
+    /** 私聊里对方是否已经读到这里（群聊恒为 false）。 */
+    readByPeer: Boolean = false,
+    /** 当前是否为私聊会话（决定是否显示已读回执与「链接」菜单项）。 */
+    isDm: Boolean = false,
+    /** 多选模式：点击整行切换选中，长按菜单仍然可用。 */
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
+    onToggleSelect: () -> Unit = {},
+    onExtendSelection: () -> Unit = {},
+    onEnterSelection: () -> Unit = {},
+    onForward: () -> Unit = {},
+    onOpenForwardedRecords: () -> Unit = {},
+    onOpenInvite: (String) -> Unit = {},
+    /** 深链 / 跳转定位到的消息：短暂高亮一下，帮助用户找到位置。 */
+    highlighted: Boolean = false,
+    /**
+     * 长消息折叠：这条消息的正文当前是否已展开。
+     *
+     * 状态不放在气泡里：`LazyColumn` 复用行，按行记会串到别的消息上（见 chahua-android#99）。
+     */
+    textExpanded: Boolean = false,
+    /** 点正文底部「展开 / 收起」的回调；为 null 时正文不折叠。 */
+    onToggleTextExpanded: (() -> Unit)? = null,
+    /**
+     * 「分享到其它应用」入口（**预留钩子，默认不传即可**）。
+     *
+     * 本轮只提供工具函数（[net.paigu.chahua.ui.share.ShareIntents.shareMessage]）与这个回调位，
+     * 不在本文件里加菜单项：长按菜单正被并行改动，避免合并冲突。接入方在菜单里加一项后
+     * 回调这里即可，其余逻辑（正文 + 永久链接 + 系统选择器）已经就绪。
+     */
+    onShareMessage: ((MessageDto) -> Unit)? = null,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var anchorBounds by remember { mutableStateOf(IntRect.Zero) }
-    // 正文里链接的命中测试需要文本布局结果（链接的点击由气泡自己处理，见下面的 Text）。
-    var bodyTextLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     val fontScale = FontSizeOption.from(LocalAppSettings.current.fontSizeKey).scale
     val showUidInChat = LocalAppSettings.current.showUidInChat
     val plusOneEnabled = LocalAppSettings.current.plusOneEnabled
     val messageStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = (16 * fontScale).sp)
+    val readReceiptLabel = stringResource(R.string.chat_read_receipt_read)
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     val maxStickerHeight = (configuration.screenHeightDp * 0.2f).dp
@@ -167,11 +207,24 @@ internal fun MessageBubble(
     var replyTriggered by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val slideOffset = remember { Animatable(0f) }
+    val highlightAlpha = remember { Animatable(0f) }
+    LaunchedEffect(highlighted) {
+        if (highlighted) {
+            highlightAlpha.snapTo(1f)
+            highlightAlpha.animateTo(0f, tween(durationMillis = 1400))
+        }
+    }
+    val canCopyLink = !isDm && message.messageType != "invite"
 
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Bottom,
     ) {
+        if (selectionMode) {
+            SelectionMark(selected = selected, onClick = onToggleSelect)
+            Spacer(modifier = Modifier.width(4.dp))
+        }
         if (!mine) {
             if (showAvatar) {
                 UserAvatar(
@@ -269,12 +322,31 @@ internal fun MessageBubble(
                                 MaterialTheme.colorScheme.surfaceVariant
                             },
                         )
+                        // 跳转高亮：压在气泡底色之上、内容之下，1.4s 内淡出。
+                        .background(
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f * highlightAlpha.value),
+                        )
                         .combinedClickable(
-                            onClick = { },
-                            onLongClick = { menuExpanded = true },
+                            onClick = { if (selectionMode) onToggleSelect() },
+                            onLongClick = {
+                                if (selectionMode) onExtendSelection() else menuExpanded = true
+                            },
                         )
                         .padding(if (stickerOnly) 0.dp else 10.dp),
                 ) {
+                    // 转发来源：单条转发会保留「转发自 X」。
+                    message.forwardedFrom?.let { origin ->
+                        Text(
+                            text = stringResource(
+                                R.string.chat_forwarded_from,
+                                origin.sender.name ?: stringResource(R.string.chat_forward_unknown_user),
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(bottom = 2.dp),
+                        )
+                    }
                     message.replyToMessage?.let { reply ->
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -299,40 +371,39 @@ internal fun MessageBubble(
                             }
                         }
                     }
-                    if (!message.message.isNullOrBlank()) {
-                        val bodyText = rememberChatMarkdownText(
+                    when {
+                        message.messageType == "placeholder" -> PlaceholderText(message)
+                        message.messageType == "invite" -> InviteCard(
+                            code = message.message.orEmpty(),
+                            onClick = { onOpenInvite(message.message.orEmpty()) },
+                        )
+
+                        message.messageType == "forwarded" -> ForwardedCard(
+                            preview = message.forwardedPreview,
+                            onClick = onOpenForwardedRecords,
+                        )
+
+                        !message.message.isNullOrBlank() -> MessageBody(
                             message = message,
                             baseStyle = messageStyle,
                             mine = mine,
+                            expanded = textExpanded,
+                            onToggleExpanded = onToggleTextExpanded,
                         )
-                        Text(
-                            text = bodyText.text,
-                            style = messageStyle,
-                            color = if (mine) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            onTextLayout = { bodyTextLayout = it },
-                            modifier = Modifier.pointerInput(bodyText) {
-                                // 链接点击自己处理：只消费 up、绝不消费 down，
-                                // 长按（含长按在链接文字上）依旧交给气泡的 combinedClickable 弹菜单。
-                                awaitEachGesture {
-                                    val down = awaitFirstDown(requireUnconsumed = false)
-                                    val up = waitForUpOrCancellation() ?: return@awaitEachGesture
-                                    val held = up.uptimeMillis - down.uptimeMillis
-                                    if (held > viewConfiguration.longPressTimeoutMillis) {
-                                        // 已经是长按：不消费，留给气泡菜单。
-                                        return@awaitEachGesture
-                                    }
-                                    val layout = bodyTextLayout ?: return@awaitEachGesture
-                                    val link = bodyText.linkAt(layout, down.position)
-                                        ?: return@awaitEachGesture
-                                    up.consume()
-                                    uriHandler.openUri(link.url)
-                                }
-                            },
-                        )
+                    }
+                    // 链接预览：邀请 / 聊天记录 / 占位消息不展示。
+                    if (message.messageType != "invite" &&
+                        message.messageType != "forwarded" &&
+                        message.messageType != "placeholder"
+                    ) {
+                        val previews = message.metadata?.linkPreviews.orEmpty()
+                        if (previews.isNotEmpty()) {
+                            LinkPreviewCards(
+                                previews = previews,
+                                mine = mine,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
                     }
                     message.sticker?.media?.url?.let { stickerUrl ->
                         AuthAsyncImage(
@@ -366,8 +437,26 @@ internal fun MessageBubble(
                     fun mediaViewerItems() = mediaAttachments.map {
                         MediaViewerItem(it.url, it.kind, it.fileName, it.size)
                     }
+                    // 两张以上图片/视频走相册方格；单张仍按原尺寸展示。
+                    val visualAttachments = message.attachments.filter {
+                        it.kind.startsWith("image") || it.kind.startsWith("video")
+                    }
+                    if (visualAttachments.size >= 2) {
+                        MediaAlbumGrid(
+                            attachments = visualAttachments,
+                            onClick = { attachment ->
+                                val index = mediaAttachments
+                                    .indexOfFirst { it.id == attachment.id }
+                                    .coerceAtLeast(0)
+                                onOpenMedia(mediaViewerItems(), index)
+                            },
+                        )
+                    }
                     message.attachments.forEach { attachment ->
                         when {
+                            visualAttachments.size >= 2 &&
+                                (attachment.kind.startsWith("image") ||
+                                    attachment.kind.startsWith("video")) -> Unit
                             attachment.kind.startsWith("audio") -> Unit
                             attachment.kind.startsWith("image") -> {
                                 AuthAsyncImage(
@@ -427,7 +516,9 @@ internal fun MessageBubble(
                                 onOpenEmojiPicker()
                             },
                             actions = buildList {
-                                // 「＋1」：把这条消息的内容用自己的账号再发一遍（设置里默认关闭）。
+                                // 操作项与顺序对齐 PWA 消息菜单：回复 / 话题 / 复制 / 转发 / 编辑 /
+                                // 收藏 / 多选 / 表态 / 链接 / 置顶 / 撤回，按权限裁剪。
+                                // 「＋1」是 Android 自有设置项（默认关闭），保持最前。
                                 if (plusOneEnabled && !message.message.isNullOrBlank()) {
                                     add(
                                         MessageActionItem(
@@ -450,18 +541,6 @@ internal fun MessageBubble(
                                         },
                                     ),
                                 )
-                                if (mine && (!message.message.isNullOrBlank() || message.attachments.isNotEmpty())) {
-                                    add(
-                                        MessageActionItem(
-                                            label = stringResource(R.string.chat_edit),
-                                            icon = Icons.Filled.Edit,
-                                            onClick = {
-                                                menuExpanded = false
-                                                onEdit()
-                                            },
-                                        ),
-                                    )
-                                }
                                 if (!threadMode) {
                                     add(
                                         MessageActionItem(
@@ -470,18 +549,6 @@ internal fun MessageBubble(
                                             onClick = {
                                                 menuExpanded = false
                                                 onOpenThread()
-                                            },
-                                        ),
-                                    )
-                                }
-                                if (message.reactions.isNotEmpty()) {
-                                    add(
-                                        MessageActionItem(
-                                            label = stringResource(R.string.chat_reactions),
-                                            icon = Icons.Filled.EmojiEmotions,
-                                            onClick = {
-                                                menuExpanded = false
-                                                onOpenReactionDetails()
                                             },
                                         ),
                                     )
@@ -502,28 +569,30 @@ internal fun MessageBubble(
                                         ),
                                     )
                                 }
-                                add(
-                                    MessageActionItem(
-                                        label = stringResource(R.string.chat_copy_link),
-                                        icon = Icons.Filled.Link,
-                                        onClick = {
-                                            menuExpanded = false
-                                            val link = buildPermalinkUrl(
-                                                chatId = message.chatId,
-                                                messageId = message.id,
-                                                apiBase = AppGraph.session.snapshot().serverUrl,
-                                            )
-                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE)
-                                                as ClipboardManager
-                                            cm.setPrimaryClip(ClipData.newPlainText("message link", link))
-                                            Toast.makeText(
-                                                context,
-                                                R.string.chat_link_copied,
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
-                                        },
-                                    ),
-                                )
+                                if (message.canForward) {
+                                    add(
+                                        MessageActionItem(
+                                            label = stringResource(R.string.chat_forward),
+                                            icon = Icons.Filled.Send,
+                                            onClick = {
+                                                menuExpanded = false
+                                                onForward()
+                                            },
+                                        ),
+                                    )
+                                }
+                                if (mine && (!message.message.isNullOrBlank() || message.attachments.isNotEmpty())) {
+                                    add(
+                                        MessageActionItem(
+                                            label = stringResource(R.string.chat_edit),
+                                            icon = Icons.Filled.Edit,
+                                            onClick = {
+                                                menuExpanded = false
+                                                onEdit()
+                                            },
+                                        ),
+                                    )
+                                }
                                 add(
                                     MessageActionItem(
                                         label = stringResource(R.string.chat_save),
@@ -534,24 +603,6 @@ internal fun MessageBubble(
                                         },
                                     ),
                                 )
-                                if (isAdmin) {
-                                    add(
-                                        MessageActionItem(
-                                            label = stringResource(
-                                                if (isPinned) {
-                                                    R.string.chat_unpin
-                                                } else {
-                                                    R.string.chat_pin
-                                                },
-                                            ),
-                                            icon = Icons.Filled.PushPin,
-                                            onClick = {
-                                                menuExpanded = false
-                                                onPinMessage()
-                                            },
-                                        ),
-                                    )
-                                }
                                 message.sticker?.let { sticker ->
                                     add(
                                         MessageActionItem(
@@ -570,6 +621,96 @@ internal fun MessageBubble(
                                             onClick = {
                                                 menuExpanded = false
                                                 onFavoriteSticker(!sticker.isFavorited)
+                                            },
+                                        ),
+                                    )
+                                }
+                                if (message.attachments.any { it.kind.startsWith("image") } && !message.isDeleted) {
+                                    add(
+                                        MessageActionItem(
+                                            label = stringResource(R.string.chat_save_as_sticker),
+                                            icon = Icons.Filled.EmojiEmotions,
+                                            onClick = {
+                                                menuExpanded = false
+                                                onSaveAsSticker()
+                                            },
+                                        ),
+                                    )
+                                }
+                                if (message.canSelect) {
+                                    add(
+                                        MessageActionItem(
+                                            label = stringResource(R.string.chat_select),
+                                            icon = Icons.Filled.Checklist,
+                                            onClick = {
+                                                menuExpanded = false
+                                                onEnterSelection()
+                                            },
+                                        ),
+                                    )
+                                }
+                                if (message.reactions.isNotEmpty()) {
+                                    add(
+                                        MessageActionItem(
+                                            label = stringResource(R.string.chat_reactions),
+                                            icon = Icons.Filled.EmojiEmotions,
+                                            onClick = {
+                                                menuExpanded = false
+                                                onOpenReactionDetails()
+                                            },
+                                        ),
+                                    )
+                                }
+                                if (canCopyLink) {
+                                    add(
+                                        MessageActionItem(
+                                            label = stringResource(R.string.chat_copy_link),
+                                            icon = Icons.Filled.Link,
+                                            onClick = {
+                                                menuExpanded = false
+                                                val link = buildPermalinkUrl(
+                                                    chatId = message.chatId,
+                                                    messageId = message.id,
+                                                )
+                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                                                    as ClipboardManager
+                                                cm.setPrimaryClip(ClipData.newPlainText("message link", link))
+                                                Toast.makeText(
+                                                    context,
+                                                    R.string.chat_link_copied,
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            },
+                                        ),
+                                    )
+                                }
+                                // 分享到其它应用：正文 + 站内永久链接（调用方负责具体实现）。
+                                onShareMessage?.let { share ->
+                                    add(
+                                        MessageActionItem(
+                                            label = stringResource(R.string.chat_share_to_app),
+                                            icon = Icons.Filled.Share,
+                                            onClick = {
+                                                menuExpanded = false
+                                                share(message)
+                                            },
+                                        ),
+                                    )
+                                }
+                                if (canPin) {
+                                    add(
+                                        MessageActionItem(
+                                            label = stringResource(
+                                                if (isPinned) {
+                                                    R.string.chat_unpin
+                                                } else {
+                                                    R.string.chat_pin
+                                                },
+                                            ),
+                                            icon = Icons.Filled.PushPin,
+                                            onClick = {
+                                                menuExpanded = false
+                                                onPinMessage()
                                             },
                                         ),
                                     )
@@ -630,13 +771,48 @@ internal fun MessageBubble(
                     )
                 }
             }
-            Text(
-                text = formatTime(message.createdAt),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Row(
                 modifier = Modifier.padding(start = 4.dp, top = 2.dp),
-                fontSize = 10.sp,
-            )
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // 编辑过的消息在时间前标注「已编辑」（服务端只给 isEdited，没有编辑时间）。
+                if (message.isEdited && !message.isDeleted) {
+                    Text(
+                        text = stringResource(R.string.chat_message_edited),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 10.sp,
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
+                Text(
+                    text = formatTime(message.createdAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 10.sp,
+                )
+                // 已读回执：私聊里自己发出的消息显示单勾 / 双勾，群聊不显示。
+                if (mine && isDm) {
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = if (readByPeer) "✓✓" else "✓",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (readByPeer) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        fontSize = 10.sp,
+                        modifier = if (readByPeer) {
+                            Modifier.semantics {
+                                contentDescription = readReceiptLabel
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
+                }
+            }
         }
         if (mine) {
             if (showAvatar) {
@@ -797,15 +973,19 @@ internal fun chatItemKey(item: ChatItem): String = when (item) {
     is ChatItem.Pending -> "p:${item.pending.clientGeneratedId}"
 }
 
-private fun buildPermalinkUrl(chatId: String, messageId: String, apiBase: String): String {
-    val uri = Uri.parse(apiBase.trimEnd('/'))
-    val origin = "${uri.scheme}://${uri.authority}"
-    val bytes = ByteBuffer.allocate(16)
-        .putLong(chatId.toLong())
-        .putLong(messageId.toLong())
-        .array()
-    val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-    return "$origin/m/$encoded"
+/**
+ * 消息永久链接：页面域 + `/m/{base64url(chatId|messageId)}`。
+ *
+ * 不能用 API 域（`https://chahui.app/_api`）拼：那个地址在浏览器里打不开，也不属于
+ * App Links 声明的 host。id 不是数字（本地占位消息）时退化成会话深链 + `#msg=` 定位。
+ */
+private fun buildPermalinkUrl(chatId: String, messageId: String): String {
+    val encoded = DeepLinks.encodePermalink(chatId, messageId)
+    return if (encoded != null) {
+        "${SessionManager.PAGE_ORIGIN}/m/$encoded"
+    } else {
+        "${SessionManager.PAGE_ORIGIN}/chats/chat/$chatId#msg=$messageId"
+    }
 }
 
 @Composable
@@ -816,6 +996,8 @@ internal fun PendingBubble(
     myUid: Int,
     showAvatar: Boolean,
     onAvatarClick: (UserDto) -> Unit,
+    onRetry: (String) -> Unit,
+    onCancel: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -908,14 +1090,66 @@ internal fun PendingBubble(
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                if (pending.failed) {
+                    Icon(
+                        Icons.Filled.ErrorOutline,
+                        contentDescription = stringResource(R.string.chat_send_failed_short),
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                } else if (pending.uploading && pending.uploadProgress != null) {
+                    // 有进度就画确定进度环，否则保持转圈。
+                    CircularProgressIndicator(
+                        progress = { pending.uploadProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    )
+                } else {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                }
             }
-            Text(
-                text = stringResource(R.string.chat_sending),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.sp,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = when {
+                        pending.failed -> pending.error
+                            ?: stringResource(R.string.chat_send_failed_short)
+                        pending.uploading -> stringResource(
+                            R.string.chat_uploading_percent,
+                            ((pending.uploadProgress ?: 0f) * 100).toInt(),
+                        )
+                        else -> stringResource(R.string.chat_sending)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (pending.failed) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    fontSize = 10.sp,
+                    maxLines = 2,
+                )
+                if (pending.failed) {
+                    Text(
+                        text = stringResource(R.string.retry),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .clickable { onRetry(pending.clientGeneratedId) }
+                            .padding(start = 8.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.chat_recall),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .clickable { onCancel(pending.clientGeneratedId) }
+                            .padding(start = 8.dp),
+                    )
+                }
+            }
         }
         if (showAvatar) {
             Spacer(modifier = Modifier.width(8.dp))

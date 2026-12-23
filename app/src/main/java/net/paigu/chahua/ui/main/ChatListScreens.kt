@@ -72,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -97,14 +98,17 @@ import net.paigu.chahua.data.models.ThreadDto
 import net.paigu.chahua.data.models.UserDto
 import net.paigu.chahua.data.models.displayName
 import net.paigu.chahua.data.models.isDm
+import net.paigu.chahua.data.realtime.ConversationViews
 import net.paigu.chahua.ui.chat.ChatActivity
 import net.paigu.chahua.ui.chat.ChatScreen
 import net.paigu.chahua.ui.chat.ChatViewModel
 import net.paigu.chahua.ui.download.DownloadsActivity
+import net.paigu.chahua.ui.common.ChatListSkeleton
 import net.paigu.chahua.ui.common.EmptyState
 import net.paigu.chahua.ui.common.UserAvatar
 import net.paigu.chahua.ui.common.UserProfileDialog
 import net.paigu.chahua.ui.common.formatListTime
+import net.paigu.chahua.ui.common.formatUnreadCount
 import net.paigu.chahua.ui.common.messagePreviewText
 import net.paigu.chahua.ui.common.messagePreviewWithSender
 import net.paigu.chahua.ui.group.GroupInfoActivity
@@ -157,15 +161,47 @@ fun ChatListScreen(
     val chats by viewModel.chats.collectAsState()
     val threads by viewModel.threads.collectAsState()
     val groupChats = chats.filterNot { it.isDm }
-    val dmChatsForUnread = chats.filter { it.isDm }
-    // 标签角标显示未读消息条数：全部 = 群聊 + 私聊 + 话题（话题被隐藏时不计）。
-    val groupUnread = groupChats.sumOf { it.unreadCount }
-    val dmUnread = dmChatsForUnread.sumOf { it.unreadCount }
-    val threadUnread = threads.sumOf { it.unreadCount }
-    val allUnread = groupUnread + dmUnread +
-        if (settings.hideThreadsInAllTab) 0L else threadUnread
+    // 标签角标：优先使用服务端 `conversations.watchUnread` 的汇总（排除静音会话、
+    // 不受客户端只加载 100 条分页影响）；同步不可用/尚未收到快照时回退本地求和。
+    val unreadSummaries by viewModel.unreadSummaries.collectAsState()
+    val allViewKey = if (settings.hideThreadsInAllTab) {
+        ConversationViews.KEY_ALL
+    } else {
+        ConversationViews.KEY_ALL_WITH_THREADS
+    }
+    fun serverUnread(key: String): Long =
+        unreadSummaries[key]?.unreadUnmutedMessageCount ?: 0L
+
+    val hasServerSummaries = unreadSummaries.isNotEmpty()
+    val groupUnread = if (hasServerSummaries) {
+        serverUnread(ConversationViews.KEY_GROUP)
+    } else {
+        groupChats.sumOf { it.unreadCount }
+    }
+    val dmUnread = if (hasServerSummaries) {
+        serverUnread(ConversationViews.KEY_FRIENDS)
+    } else {
+        chats.filter { it.isDm }.sumOf { it.unreadCount }
+    }
+    val threadUnread = if (hasServerSummaries) {
+        serverUnread(ConversationViews.KEY_THREADS)
+    } else {
+        threads.sumOf { it.unreadCount }
+    }
+    val allUnread = if (hasServerSummaries) {
+        serverUnread(allViewKey)
+    } else {
+        groupUnread + dmUnread + if (settings.hideThreadsInAllTab) 0L else threadUnread
+    }
     val archivedChats by viewModel.archivedChats.collectAsState()
     val archivedThreads by viewModel.archivedThreads.collectAsState()
+    val archivedUnread = if (hasServerSummaries) {
+        serverUnread(ConversationViews.KEY_GROUP + "-archived") +
+            serverUnread(ConversationViews.KEY_THREADS + "-archived") +
+            serverUnread(ConversationViews.KEY_FRIENDS + "-archived")
+    } else {
+        archivedChats.sumOf { it.unreadCount } + archivedThreads.sumOf { it.unreadCount }
+    }
     val loading by viewModel.loading.collectAsState()
     val error by viewModel.error.collectAsState()
     val friendsLoading by viewModel.friendsLoading.collectAsState()
@@ -210,6 +246,11 @@ fun ChatListScreen(
         }
     }
 
+    // 设置变化会改变“全部”标签是否包含话题，未读视图定义需要重新发布。
+    LaunchedEffect(settings.hideThreadsInAllTab) {
+        viewModel.refreshRealtimeWatches()
+    }
+
     LaunchedEffect(tab) {
         if (tab != ChatTab.FRIENDS) showFriendRequests = false
     }
@@ -247,11 +288,16 @@ fun ChatListScreen(
         }
     }
 
+    /**
+     * 手动刷新（下拉 / 错误条上的「重试」）：绕过新鲜度窗口强制回源。
+     *
+     * 切标签走的是 LaunchedEffect 里的 loadXxx()，命中缓存窗口时不再请求服务器。
+     */
     fun refresh() {
         when (tab) {
-            ChatTab.ALL -> viewModel.loadAll()
-            ChatTab.GROUP -> viewModel.loadChats()
-            ChatTab.THREADS -> viewModel.loadThreads()
+            ChatTab.ALL -> viewModel.loadAll(force = true)
+            ChatTab.GROUP -> viewModel.loadChats(force = true)
+            ChatTab.THREADS -> viewModel.loadThreads(force = true)
             ChatTab.FRIENDS -> viewModel.loadFriends()
         }
     }
@@ -328,7 +374,7 @@ fun ChatListScreen(
                                             .align(Alignment.TopEnd)
                                             .offset(x = 12.dp, y = (-9).dp),
                                     ) {
-                                        Text(if (unread > 99) "99+" else unread.toString())
+                                        Text(formatUnreadCount(unread))
                                     }
                                 } else if (friendRequestOnly) {
                                     Box(
@@ -393,12 +439,9 @@ fun ChatListScreen(
                                     },
                                 )
                             } else if (loading && pageEmpty) {
-                                Box(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    CircularProgressIndicator()
-                                }
+                                // 首屏没有任何内容时用骨架屏代替转圈：列表结构一眼可见，
+                                // 切分类 / 下拉刷新仍走顶部的刷新指示器。
+                                ChatListSkeleton()
                             } else if (!errorText.isNullOrBlank() && pageEmpty) {
                                 PullRefreshableCenteredContent {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -454,7 +497,10 @@ fun ChatListScreen(
                                             LazyColumn {
                                                 if (archivedChats.isNotEmpty() || archivedThreads.isNotEmpty()) {
                                                     item(key = "archived_entry") {
-                                                        ArchivedEntry(onClick = { showArchived = true })
+                                                        ArchivedEntry(
+                                                            unreadCount = archivedUnread,
+                                                            onClick = { showArchived = true },
+                                                        )
                                                     }
                                                 }
                                                 if (threads.isEmpty()) {
@@ -556,7 +602,8 @@ fun ChatListScreen(
                                     .onSuccess { chat ->
                                         showCreateDialog = false
                                         createName = ""
-                                        viewModel.loadChats()
+                                        // 新建会话属于结构变化：强制回源，别等新鲜度窗口过期。
+                                        viewModel.loadChats(force = true)
                                         onOpenChat(chat.id, chat.name ?: chat.id)
                                     }
                                     .onFailure {
@@ -771,6 +818,7 @@ internal fun SectionHeader(text: String) {
 @Composable
 private fun ChatItem(chat: ChatDto, onClick: () -> Unit) {
     val title = chat.displayName ?: stringResource(R.string.tab_group)
+    val presence by AppGraph.store.userPresence.collectAsState()
     ConversationRow(
         avatarUrl = if (chat.isDm) chat.peer?.avatarUrl else chat.avatar,
         avatarName = title,
@@ -781,6 +829,7 @@ private fun ChatItem(chat: ChatDto, onClick: () -> Unit) {
         ),
         timeText = formatListTime(chat.lastMessageAt),
         unreadCount = chat.unreadCount,
+        online = chat.isDm && chat.peer?.uid?.let { presence[it]?.online } == true,
         onClick = onClick,
     )
 }
@@ -802,6 +851,8 @@ internal fun ConversationRow(
     modifier: Modifier = Modifier,
     overlayAvatarUrl: String? = null,
     overlayAvatarName: String? = null,
+    /** 私聊对端在线时在头像右下角画一个绿点。 */
+    online: Boolean = false,
 ) {
     Row(
         modifier = modifier
@@ -833,6 +884,18 @@ internal fun ConversationRow(
                     )
                 }
             }
+            if (online) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(1.5.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF34C759)),
+                )
+            }
         }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -861,7 +924,7 @@ internal fun ConversationRow(
             Spacer(modifier = Modifier.height(4.dp))
             if (unreadCount > 0) {
                 Badge {
-                    Text(if (unreadCount > 99) "99+" else unreadCount.toString())
+                    Text(formatUnreadCount(unreadCount))
                 }
             }
         }
@@ -931,7 +994,7 @@ private fun ThreadItem(thread: ThreadDto, onClick: () -> Unit) {
             Spacer(modifier = Modifier.height(4.dp))
             if (thread.unreadCount > 0) {
                 Badge {
-                    Text(thread.unreadCount.toString())
+                    Text(formatUnreadCount(thread.unreadCount))
                 }
             }
         }
@@ -939,7 +1002,7 @@ private fun ThreadItem(thread: ThreadDto, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ArchivedEntry(onClick: () -> Unit) {
+private fun ArchivedEntry(unreadCount: Long, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -964,6 +1027,12 @@ private fun ArchivedEntry(onClick: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+        if (unreadCount > 0) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Badge {
+                Text(if (unreadCount > 99) "99+" else unreadCount.toString())
+            }
         }
     }
 }

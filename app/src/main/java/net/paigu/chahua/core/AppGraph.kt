@@ -19,18 +19,22 @@ import com.github.awxkee.avifcoil.decoder.HeifDecoder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import net.paigu.chahua.data.ApiClient
-import net.paigu.chahua.data.CacheLimits
+import net.paigu.chahua.data.AppLog
 import net.paigu.chahua.data.CacheCatalog
+import net.paigu.chahua.data.CacheLimits
 import net.paigu.chahua.data.ChatApi
 import net.paigu.chahua.data.ChatEngine
 import net.paigu.chahua.data.ChatStore
-import net.paigu.chahua.data.ErrorLoggingInterceptor
 import net.paigu.chahua.data.DownloadManager
+import net.paigu.chahua.data.ErrorLoggingInterceptor
+import net.paigu.chahua.data.PushRegistration
 import net.paigu.chahua.data.SessionManager
 import net.paigu.chahua.data.SettingsManager
 import net.paigu.chahua.data.shouldAutoPrecacheStickers
@@ -39,9 +43,14 @@ import net.paigu.chahua.data.SyncManager
 import net.paigu.chahua.data.UserAgentInterceptor
 import net.paigu.chahua.data.VideoCache
 import net.paigu.chahua.data.VoiceCache
+import net.paigu.chahua.data.local.MessageCacheStore
+import net.paigu.chahua.data.realtime.ConversationWatchManager
+import net.paigu.chahua.data.realtime.MessageSyncManager
+import net.paigu.chahua.data.realtime.PrefsSyncCursorStore
+import net.paigu.chahua.data.realtime.PresenceManager
 import net.paigu.chahua.service.ChatMessagingService
-import net.paigu.chahua.ui.media.MediaSaver
 import net.paigu.chahua.R
+import net.paigu.chahua.ui.media.MediaSaver
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
@@ -83,6 +92,18 @@ object AppGraph {
     lateinit var syncManager: SyncManager
         private set
 
+    lateinit var messageSync: MessageSyncManager
+        private set
+
+    lateinit var conversationWatches: ConversationWatchManager
+        private set
+
+    lateinit var presence: PresenceManager
+        private set
+
+    lateinit var pushRegistration: PushRegistration
+        private set
+
     lateinit var imageLoader: ImageLoader
         private set
 
@@ -95,6 +116,18 @@ object AppGraph {
     val chatImageLoader: StateFlow<ImageLoader?> = _chatImageLoader.asStateFlow()
 
     lateinit var stickerPrecache: StickerPrecache
+        private set
+
+    /** 会话消息的磁盘缓存（按服务器 + 账号隔离）。 */
+    lateinit var messageCache: MessageCacheStore
+        private set
+
+    /** 会话列表（群聊 / 话题 / 已归档）的磁盘缓存，冷启动先铺底再回源。 */
+    lateinit var chatListCache: net.paigu.chahua.data.local.ChatListCacheStore
+        private set
+
+    /** 待发队列（持久化、串行、带重试与上传进度）。 */
+    lateinit var outbox: net.paigu.chahua.data.outbox.MessageOutbox
         private set
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -110,10 +143,87 @@ object AppGraph {
             MediaSaver.downloadFile(application, url, fileName, mime, onProgress)
         }
         store = ChatStore()
-        engine = ChatEngine(apiClient, api, store) { settings.snapshot().showLatency }
         store.currentUid = { session.snapshot().me?.uid ?: -1 }
-        syncManager = SyncManager(api, store)
-        engine.onConnected = { scope.launch { syncManager.syncAll() } }
+        messageCache = MessageCacheStore(java.io.File(application.filesDir, "message-cache"))
+        chatListCache = net.paigu.chahua.data.local.ChatListCacheStore(
+            java.io.File(application.filesDir, "chat-list-cache"),
+        )
+        observeChatListCache()
+        syncManager = SyncManager(api, store, scope)
+        messageSync = MessageSyncManager(PrefsSyncCursorStore(application), store, scope)
+        conversationWatches = ConversationWatchManager(store, scope)
+        presence = PresenceManager(store, scope)
+        engine = ChatEngine(
+            apiClient = apiClient,
+            api = api,
+            store = store,
+            messageSync = messageSync,
+            conversationWatches = conversationWatches,
+            presence = presence,
+            appVersion = application.getString(R.string.x_app_version),
+            latencyEnabled = { settings.snapshot().showLatency },
+            onSessionInvalidated = { reason ->
+                // 会话被撤销：先停服务与登录态，再通知界面跳转登录页；
+                // 不清空 store 的 sessionInvalidated 标记（engine 在回调后写入）。
+                stopMessaging(application)
+                runCatching { pushRegistration.unregister() }
+                val cacheAccount = messageCacheAccount()
+                session.clear()
+                scope.launch {
+                    messageCache.clearAccount(cacheAccount)
+                    chatListCache.clearAccount(cacheAccount)
+                }
+                net.paigu.chahua.data.local.ChatListSyncClock.reset()
+                messageSync.reset(clearPersisted = true)
+                conversationWatches.reset()
+                presence.reset()
+                store.clear()
+                // 会话被撤销后队列里的消息已无意义，连磁盘副本一起清掉。
+                scope.launch { runCatching { outbox.reset(cacheAccount) } }
+                AppLog.w("AppGraph", "session invalidated: $reason")
+            },
+            onConversationListStale = { syncManager.scheduleRefresh() },
+        )
+        pushRegistration = PushRegistration(application, api, session, settings)
+        outbox = net.paigu.chahua.data.outbox.MessageOutbox(
+            api = api,
+            engine = engine,
+            store = net.paigu.chahua.data.outbox.OutboxStore(
+                java.io.File(application.filesDir, "outbox"),
+            ),
+            resolver = application.contentResolver,
+            accountKey = ::messageCacheAccount,
+            scope = scope,
+        )
+        // 启动时恢复上次没发完的队列（上传状态作废，附件会重新上传）。
+        scope.launch { runCatching { outbox.restore() } }
+        engine.onConnected = {
+            scope.launch { syncManager.syncAll() }
+            // 重连后立刻重试队列里失败的消息（退避时间清空）。
+            outbox.onReconnected()
+        }
+        // 旧协议事件的统一解码与落库（消息 / 同步 / 未读事件已由引擎先行路由）。
+        engine.extraEventDispatcher = { type, params ->
+            val event = net.paigu.chahua.data.realtime.RealtimeEvents.decode(type, params)
+            store.onRealtimeEvent(event)
+            when (event) {
+                is net.paigu.chahua.data.realtime.RealtimeEvent.MembershipMessagePolicyChanged ->
+                    syncManager.scheduleRefresh()
+
+                is net.paigu.chahua.data.realtime.RealtimeEvent.ReadReceiptChanged -> {
+                    val payload = event.payload
+                    // 事件只携带“已读游标前进/隐私变化”的失效信号，游标本身仍走 REST。
+                    if (payload.privacyChanged != true) {
+                        scope.launch {
+                            runCatching { api.readReceipt(payload.chatId, payload.threadRootId) }
+                                .onSuccess { store.setReadReceipt(payload.chatId, it.lastReadMessageId) }
+                        }
+                    }
+                }
+
+                else -> Unit
+            }
+        }
         val initialSettings = settings.snapshot()
         imageLoader = buildImageLoader(
             application,
@@ -146,6 +256,34 @@ object AppGraph {
             headersFor = session::authHeadersFor,
             maxCacheBytes = CacheLimits.bytesFromMb(initialSettings.voiceCacheLimitMb),
         )
+    }
+
+    /**
+     * 会话列表变化（实时新消息、未读、改名、归档）防抖落盘。
+     *
+     * 冷启动时 [ChatListViewModel] 用这份快照铺底，切标签也不再每次都空等网络。
+     */
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private fun observeChatListCache() {
+        scope.launch {
+            combine(store.chats, store.threads) { chats, threads -> chats to threads }
+                .debounce(CHAT_LIST_CACHE_DEBOUNCE_MS)
+                .collect { (chats, threads) ->
+                    if (chats.isEmpty() && threads.isEmpty()) return@collect
+                    val key = messageCacheAccount()
+                    runCatching { chatListCache.saveChats(key, chats, threads) }
+                }
+        }
+    }
+
+    /**
+     * 消息缓存目录的账号标识：服务器 host + uid。
+     *
+     * 不含鉴权信息；同一服务器同一账号换设备仍会重新建立缓存（本地缓存不跨设备）。
+     */
+    fun messageCacheAccount(): String {
+        val snapshot = session.snapshot()
+        return "${net.paigu.chahua.data.Diagnostics.hostOf(snapshot.serverUrl)}-${snapshot.me?.uid ?: -1}"
     }
 
     /** 启动后台消息 Service（前台服务，负责 WebSocket 收发与推送通知）。 */
@@ -203,6 +341,13 @@ object AppGraph {
     /** 语音缓存上限变更后调用，按新上限做 LRU 裁剪。 */
     fun applyVoiceCacheLimit() {
         VoiceCache.setMaxCacheBytes(CacheLimits.bytesFromMb(settings.snapshot().voiceCacheLimitMb))
+    }
+
+    /** 登录态下补齐 FCM 推送订阅（后台执行，失败静默；令牌刷新由 FCM 回调上报）。 */
+    fun registerPushNotifications() {
+        scope.launch {
+            runCatching { pushRegistration.registerIfPossible() }
+        }
     }
 
     fun stopMessaging(context: Context) {
@@ -283,3 +428,6 @@ object AppGraph {
             .build()
     }
 }
+
+/** 会话列表落盘的防抖窗口：实时消息密集时避免每条都写一次 JSON。 */
+private const val CHAT_LIST_CACHE_DEBOUNCE_MS = 800L

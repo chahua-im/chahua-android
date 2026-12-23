@@ -5,9 +5,9 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -37,15 +37,21 @@ import kotlinx.coroutines.launch
 import net.paigu.chahua.R
 import net.paigu.chahua.core.AppGraph
 import net.paigu.chahua.data.AppLocale
+import net.paigu.chahua.data.AppLog
+import net.paigu.chahua.data.SessionManager
 import net.paigu.chahua.ui.auth.AuthActivity
 import net.paigu.chahua.ui.chat.ChatActivity
+import net.paigu.chahua.ui.chat.ForwardedRecordsActivity
+import net.paigu.chahua.ui.invite.InviteRedeemActivity
 import net.paigu.chahua.ui.main.MainActivity
+import net.paigu.chahua.ui.main.SettingsPage
+import net.paigu.chahua.ui.share.DeepLinkTarget
+import net.paigu.chahua.ui.share.DeepLinks
 import net.paigu.chahua.ui.theme.ChahuaTheme
 import net.paigu.chahua.ui.theme.GreenDark
 import net.paigu.chahua.ui.theme.GreenLight
 import net.paigu.chahua.ui.theme.Typography
-import java.nio.ByteBuffer
-import java.util.Base64
+import net.paigu.chahua.ui.theme.setUpEdgeToEdge
 import kotlinx.coroutines.launch
 
 /**
@@ -57,8 +63,17 @@ private object StartupState {
     var splashPlayed: Boolean = false
 }
 
-/** 启动页：播放入场动画后，按会话状态进入主界面或登录页。 */
+/** 启动页：播放入场动画后，按会话状态与站内深链进入聊天页 / 邀请页 / 主界面 / 登录页。 */
 class SplashActivity : ComponentActivity() {
+
+    /**
+     * 待处理的站内链接（App Links / 永久链接）。
+     *
+     * 登录态要异步读取，所以先把 intent 里的 uri 存下来，等 [navigateToNext] 拿到会话状态
+     * 再决定去向。未登录时**不**排队这份链接：本页会直接切到登录页并 finish，排队也跨不过
+     * Activity 生命周期；用户登录后重新点一次链接即可（成本最低且不会崩）。
+     */
+    private var pendingLink: String? = null
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLocale.wrap(newBase, AppGraph.settings.snapshot().language))
@@ -66,13 +81,14 @@ class SplashActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingLink = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data?.toString()
         // 进程仍存活（例如按返回键退出后又从桌面点进来）时跳过开屏，直接进目标页，
         // 少一层画面切换，启动更连贯。
         if (StartupState.splashPlayed) {
             lifecycleScope.launch { navigateToNext() }
             return
         }
-        enableEdgeToEdge()
+        setUpEdgeToEdge()
         setContent {
             ChahuaTheme {
                 SplashScreen(onFinished = ::navigateToNext)
@@ -80,32 +96,222 @@ class SplashActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * 冷启动之后又来一条链接：系统会把 intent 投递给仍在栈里的 SplashActivity
+     * （`am start` 会提示 "intent has been delivered to currently running top-most instance"），
+     * 不实现这个方法时点击链接会毫无反应——App 已经在聊天页 / 转发记录页时尤其明显。
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val link = intent.takeIf { it.action == Intent.ACTION_VIEW }?.data?.toString() ?: return
+        pendingLink = link
+        lifecycleScope.launch { navigateToNext() }
+    }
+
     private suspend fun navigateToNext() {
         StartupState.splashPlayed = true
-        val hasSession = AppGraph.session.current().hasSession
-        val permalink = parsePermalink(intent)
-        if (hasSession && permalink != null) {
-            val (chatId, messageId) = permalink
-            val threadId = runCatching {
-                AppGraph.api.message(chatId, messageId)
-            }.getOrNull()?.replyRootId
+        // 链接只消费一次：登录链接成功后会改写登录态，旋转 / 重建时不能重复执行。
+        val link = pendingLink
+        pendingLink = null
+        val deepLink = DeepLinks.parseAppLink(link)
+
+        // 登录链接优先级最高：没登录时它能直接把人送进主界面。
+        if (deepLink is DeepLinkTarget.Login && signInWithLoginLink(deepLink.token)) {
             startWithoutTransition(
-                Intent(this, ChatActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                    .putExtra("chat_id", chatId)
-                    .putExtra("title", chatId)
-                    .putExtra("message_id", messageId)
-                    .putExtra("thread_root_id", threadId)
-                    .putExtra("reply_count", 0L),
+                Intent(this, MainActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK,
+                ),
             )
             finish()
             return
+        }
+
+        val hasSession = AppGraph.session.current().hasSession
+        if (hasSession) {
+            when (deepLink) {
+                is DeepLinkTarget.Chat -> {
+                    openChat(deepLink)
+                    return
+                }
+
+                is DeepLinkTarget.Invite -> {
+                    openInvite(deepLink.code)
+                    return
+                }
+
+                is DeepLinkTarget.Pins -> {
+                    openPins(deepLink)
+                    return
+                }
+
+                is DeepLinkTarget.Forwarded -> {
+                    openForwarded(deepLink)
+                    return
+                }
+
+                is DeepLinkTarget.SavedForwarded -> {
+                    openSavedForwarded(deepLink)
+                    return
+                }
+
+                is DeepLinkTarget.SavedMessages -> {
+                    openSavedMessages()
+                    return
+                }
+
+                else -> Unit
+            }
         }
         val target = if (hasSession) MainActivity::class.java else AuthActivity::class.java
         startWithoutTransition(
             Intent(this, target).addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK,
             ),
+        )
+        finish()
+    }
+
+    /**
+     * 用登录链接里的令牌登录。
+     *
+     * 先拿令牌请求一次 `/users/me` 做服务端校验，**通过之后**才写入会话：
+     * 过期 / 伪造 / 已吊销的链接既不会把现有账号踢下线，也不会留下半登录状态。
+     *
+     * 登录成功后 [SessionManager.setMe] 会把这份凭证登记进多账号列表，
+     * 用户之后还能在设置里切回原来的账号。
+     */
+    private suspend fun signInWithLoginLink(token: String): Boolean = try {
+        val previous = AppGraph.session.current()
+        val me = AppGraph.apiClient.meWithToken(token)
+        AppGraph.session.saveJwt(token)
+        AppGraph.session.setMe(me)
+        // 进程里本来就登录着另一个账号：旧账号的同步游标 / 会话监听 / 内存 store 与长连接
+        // 都要作废，收尾和设置页「切换账号」保持一致。冷启动时没有旧登录态，跳过。
+        if (previous.hasSession && previous.me?.uid != me.uid) {
+            AppGraph.messageSync.reset(clearPersisted = true)
+            AppGraph.conversationWatches.reset()
+            AppGraph.store.clear()
+            AppGraph.engine.reconnectNow()
+            runCatching { AppGraph.startMessaging(this) }
+        }
+        Toast.makeText(
+            this,
+            getString(R.string.login_link_success, me.username),
+            Toast.LENGTH_SHORT,
+        ).show()
+        true
+    } catch (e: Exception) {
+        AppLog.w(
+            "Splash",
+            "login link rejected: ${e.javaClass.simpleName}: ${e.message.orEmpty()}",
+        )
+        Toast.makeText(this, R.string.login_link_failed, Toast.LENGTH_LONG).show()
+        false
+    }
+
+    /** 打开深链指向的会话：带话题路径时进话题，带消息定位时进入后高亮该消息。 */
+    private suspend fun openChat(target: DeepLinkTarget.Chat) {
+        val chatId = target.chatId
+        val messageId = target.messageId
+        // 会话标题此时未知，沿用旧行为用 chatId 兜底，进入聊天页后由页面自己补全。
+        val title = chatId
+        // 链接没写话题根、但消息本身在话题里时，反查一次拿到话题根，直接落到话题页。
+        val threadId = target.threadRootId
+            ?: messageId?.let { id ->
+                runCatching { AppGraph.api.message(chatId, id) }.getOrNull()?.replyRootId
+            }
+        val intent = if (threadId != null) {
+            ChatActivity.createThreadIntent(
+                context = this,
+                chatId = chatId,
+                title = title,
+                threadRootId = threadId,
+                replyCount = 0L,
+                messageId = messageId,
+            )
+        } else {
+            ChatActivity.createIntent(
+                context = this,
+                chatId = chatId,
+                title = title,
+                messageId = messageId,
+            )
+        }
+        startWithoutTransition(
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        finish()
+    }
+
+    /** 打开会话 / 话题，并立刻展开置顶消息列表（`/chats/chat/{id}[/thread/{root}]/pins`）。 */
+    private fun openPins(target: DeepLinkTarget.Pins) {
+        val chatId = target.chatId
+        val threadRootId = target.threadRootId
+        // 标题此时未知，用 chatId 兜底，进页面后再由页面补全（与会话深链一致）。
+        val intent = if (threadRootId != null) {
+            ChatActivity.createThreadIntent(
+                context = this,
+                chatId = chatId,
+                title = chatId,
+                threadRootId = threadRootId,
+                replyCount = 0L,
+                openPins = true,
+            )
+        } else {
+            ChatActivity.createIntent(
+                context = this,
+                chatId = chatId,
+                title = chatId,
+                openPins = true,
+            )
+        }
+        startWithoutTransition(
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        finish()
+    }
+
+    /** 打开某条会话消息展开后的转发记录。 */
+    private fun openForwarded(target: DeepLinkTarget.Forwarded) {
+        startWithoutTransition(
+            ForwardedRecordsActivity.createIntent(
+                context = this,
+                chatId = target.chatId,
+                messageId = target.messageId,
+                bundleId = target.bundleId,
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        finish()
+    }
+
+    /** 打开某条收藏消息展开后的转发记录（来源不是会话）。 */
+    private fun openSavedForwarded(target: DeepLinkTarget.SavedForwarded) {
+        startWithoutTransition(
+            ForwardedRecordsActivity.createSavedIntent(
+                context = this,
+                savedMessageId = target.savedMessageId,
+                bundleId = target.bundleId,
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        finish()
+    }
+
+    /** 打开主界面里的收藏消息页：设置 tab + 指定初始页。 */
+    private fun openSavedMessages() {
+        startWithoutTransition(
+            Intent(this, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_SETTINGS_PAGE, SettingsPage.SAVED_MESSAGES.name)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        finish()
+    }
+
+    /** 打开邀请兑换页并预填邀请码（兑换动作仍要用户确认）。 */
+    private fun openInvite(code: String) {
+        startWithoutTransition(
+            InviteRedeemActivity.createIntent(this, code)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
         )
         finish()
     }
@@ -120,20 +326,6 @@ class SplashActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             overridePendingTransition(0, 0)
         }
-    }
-
-    /** 解析 /m/{base64url(chatId|messageId)} 格式的消息链接。 */
-    private fun parsePermalink(intent: Intent?): Pair<String, String>? {
-        if (intent?.action != Intent.ACTION_VIEW) return null
-        val path = intent.data?.path ?: return null
-        if (!path.startsWith("/m/")) return null
-        val encoded = path.removePrefix("/m/")
-        return runCatching {
-            val bytes = Base64.getUrlDecoder().decode(encoded)
-            if (bytes.size != 16) return@runCatching null
-            val buffer = ByteBuffer.wrap(bytes)
-            buffer.long.toString() to buffer.long.toString()
-        }.getOrNull()
     }
 }
 

@@ -57,6 +57,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Palette
@@ -128,6 +130,7 @@ import net.paigu.chahua.R
 import net.paigu.chahua.data.AppLanguage
 import net.paigu.chahua.data.CacheLimits
 import net.paigu.chahua.data.FontSizeOption
+import net.paigu.chahua.data.LinkOpenModeOption
 import net.paigu.chahua.data.LogLevelOption
 import net.paigu.chahua.data.SessionManager
 import net.paigu.chahua.data.ThemeColorOption
@@ -153,11 +156,14 @@ internal fun GeneralScreen(
     currentLanguage: AppLanguage,
     enterToSend: Boolean,
     showAvatarsInMessages: Boolean,
+    compressImages: Boolean,
     replyWithMention: Boolean,
     tapTitleToScrollTop: Boolean,
     plusOneEnabled: Boolean,
     videoPrecacheEnabled: Boolean,
     videoPrecacheOnMetered: Boolean,
+    linkOpenMode: LinkOpenModeOption,
+    appLinksEnabled: Boolean,
     updateState: UpdateUiState,
     onCheckForUpdates: () -> Unit,
     onDismissUpdateDialog: () -> Unit,
@@ -167,13 +173,17 @@ internal fun GeneralScreen(
     onOpenCache: () -> Unit,
     onEnterToSendChange: (Boolean) -> Unit,
     onShowAvatarsInMessagesChange: (Boolean) -> Unit,
+    onCompressImagesChange: (Boolean) -> Unit,
     onReplyWithMentionChange: (Boolean) -> Unit,
     onTapTitleToScrollTopChange: (Boolean) -> Unit,
     onPlusOneEnabledChange: (Boolean) -> Unit,
     onVideoPrecacheEnabledChange: (Boolean) -> Unit,
     onVideoPrecacheOnMeteredChange: (Boolean) -> Unit,
+    onLinkOpenModeChange: (LinkOpenModeOption) -> Unit,
+    onAppLinksEnabledChange: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
+    var showLinkModeDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(updateState.message) {
         updateState.message?.let {
@@ -270,6 +280,33 @@ internal fun GeneralScreen(
                     Switch(
                         checked = showAvatarsInMessages,
                         onCheckedChange = onShowAvatarsInMessagesChange,
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onCompressImagesChange(!compressImages) }
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.chat_compress_images),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = stringResource(R.string.chat_compress_images_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = compressImages,
+                        onCheckedChange = onCompressImagesChange,
                     )
                 }
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
@@ -412,6 +449,106 @@ internal fun GeneralScreen(
                 }
             }
 
+            Spacer(modifier = Modifier.height(16.dp))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                SettingsEntryRow(
+                    icon = Icons.AutoMirrored.Filled.OpenInNew,
+                    title = stringResource(R.string.settings_link_open),
+                    subtitle = stringResource(linkOpenMode.displayNameRes),
+                    onClick = { showLinkModeDialog = true },
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onAppLinksEnabledChange(!appLinksEnabled) }
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_app_links),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_app_links_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = appLinksEnabled,
+                        onCheckedChange = onAppLinksEnabledChange,
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                // 搴旂敤鍐呭紑鍏冲彧鑳芥敼銆屾湰 App 鐨勮繃婊ゅ櫒銆嶏紝绯荤粺閲屽彲鑳借繕鐣欑潃銆屽缁堟墦寮€銆嶅亸濂斤紝
+                // 杩欓噷缁欎竴涓洿杈惧叆鍙ｏ紝鐢ㄦ埛鎯冲交搴曟敼琛屼负鍙互鍘荤郴缁熼潰鏉裤€?
+                SettingsEntryRow(
+                    icon = Icons.Filled.Link,
+                    title = stringResource(R.string.settings_app_links_system),
+                    subtitle = stringResource(R.string.settings_app_links_system_desc),
+                    onClick = {
+                        val packageUri = Uri.parse("package:${context.packageName}")
+                        val opened = runCatching {
+                            context.startActivity(
+                                Intent(AndroidSettings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, packageUri)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }.isSuccess
+                        if (!opened) {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }
+                        }
+                    },
+                )
+            }
+
+            if (showLinkModeDialog) {
+                AlertDialog(
+                    onDismissRequest = { showLinkModeDialog = false },
+                    title = { Text(stringResource(R.string.settings_link_open)) },
+                    text = {
+                        Column {
+                            LinkOpenModeOption.entries.forEach { option ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onLinkOpenModeChange(option)
+                                            showLinkModeDialog = false
+                                        }
+                                        .padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    RadioButton(
+                                        selected = option == linkOpenMode,
+                                        onClick = {
+                                            onLinkOpenModeChange(option)
+                                            showLinkModeDialog = false
+                                        },
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(option.displayNameRes))
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showLinkModeDialog = false }) {
+                            Text(stringResource(R.string.settings_cancel))
+                        }
+                    },
+                )
+            }
+
             if (updateState.checking) {
                 AlertDialog(
                     onDismissRequest = { },
@@ -431,47 +568,25 @@ internal fun GeneralScreen(
             }
 
             if (updateState.updateAvailable) {
-                AlertDialog(
-                    onDismissRequest = onDismissUpdateDialog,
-                    title = {
-                        Text(stringResource(R.string.update_available_title, updateState.latestVersion))
-                    },
-                    text = {
-                        Column(
-                            modifier = Modifier
-                                .heightIn(max = 320.dp)
-                                .verticalScroll(rememberScrollState()),
-                        ) {
-                            Text(
-                                text = updateState.releaseNotes.ifBlank {
-                                    stringResource(R.string.update_release_notes_empty)
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
+                UpdateChangelogDialog(
+                    title = stringResource(
+                        R.string.update_available_title,
+                        updateState.latestVersion,
+                    ),
+                    releaseNotes = updateState.releaseNotes,
+                    downloadLabel = stringResource(R.string.update_download),
+                    onDownload = {
+                        if (updateState.downloadUrl.isNotBlank()) {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(updateState.downloadUrl))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }
                         }
+                        onDismissUpdateDialog()
                     },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                if (updateState.downloadUrl.isNotBlank()) {
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(updateState.downloadUrl))
-                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                        )
-                                    }
-                                }
-                                onDismissUpdateDialog()
-                            },
-                        ) {
-                            Text(stringResource(R.string.update_download))
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = onDismissUpdateDialog) {
-                            Text(stringResource(R.string.update_later))
-                        }
-                    },
+                    onDismiss = onDismissUpdateDialog,
                 )
             }
         }
@@ -504,6 +619,7 @@ internal fun LanguageScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
         ) {
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -572,8 +688,8 @@ internal fun CacheScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
         ) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {

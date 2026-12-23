@@ -8,7 +8,6 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -50,8 +49,10 @@ import net.paigu.chahua.core.AppGraph
 import net.paigu.chahua.data.AppLocale
 import net.paigu.chahua.data.models.InviteGroupDto
 import net.paigu.chahua.data.models.InvitePreviewResponse
+import net.paigu.chahua.ui.chat.MessageLinks
 import net.paigu.chahua.ui.common.UserAvatar
 import net.paigu.chahua.ui.theme.ChahuaTheme
+import net.paigu.chahua.ui.theme.setUpEdgeToEdge
 
 class InviteRedeemActivity : ComponentActivity() {
 
@@ -64,14 +65,20 @@ class InviteRedeemActivity : ComponentActivity() {
     companion object {
         const val EXTRA_CHAT_ID = "chat_id"
         const val EXTRA_CHAT_NAME = "chat_name"
+        const val EXTRA_INVITE_CODE = "invite_code"
 
-        fun createIntent(context: Context): Intent =
+        fun createIntent(context: Context, inviteCode: String? = null): Intent =
             Intent(context, InviteRedeemActivity::class.java)
+                .putExtra(EXTRA_INVITE_CODE, inviteCode)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        setUpEdgeToEdge()
+        // 从聊天里的邀请卡片进入时邀请码在 extra 里；从浏览器点
+        // https://chahua.app/chats/join/{code} 进来时只有 intent.data。
+        // 两个来源都取不到就留空，让用户自己输入，不做任何自动兑换。
+        inviteCodeFromIntent(intent)?.let(viewModel::prefill)
         setContent {
             ChahuaTheme {
                 InviteRedeemScreen(
@@ -80,6 +87,22 @@ class InviteRedeemActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    /**
+     * 取邀请码：优先 extra（站内跳转），其次 `intent.data`（App Links）。
+     *
+     * 本 Activity 现在是 `exported="true"`，可能被任意应用 / 浏览器拉起，
+     * 所以这里对 intent 完全容错：拿不到合法邀请码就返回 null。
+     */
+    private fun inviteCodeFromIntent(intent: Intent?): String? {
+        intent ?: return null
+        intent.getStringExtra(EXTRA_INVITE_CODE)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { return it }
+        val data = intent.data?.toString()?.takeIf { it.isNotBlank() } ?: return null
+        return MessageLinks.parseInvite(data)
     }
 }
 

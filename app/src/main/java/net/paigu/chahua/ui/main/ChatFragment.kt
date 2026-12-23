@@ -105,6 +105,7 @@ import kotlinx.coroutines.launch
 class ChatFragment : Fragment() {
     private val viewModel: ChatListViewModel by viewModels()
     private val detailViewModel: ChatViewModel by viewModels()
+    private val stickersViewModel: StickersViewModel by viewModels()
     private val inviteLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
@@ -140,6 +141,7 @@ class ChatFragment : Fragment() {
                     ChatContent(
                         viewModel = viewModel,
                         detailViewModel = detailViewModel,
+                        stickersViewModel = stickersViewModel,
                         embeddingSupported = embeddingSupported,
                         selectedTab = host?.selectedTab ?: 0,
                         onSelectTab = { tab -> host?.selectTab(tab) },
@@ -191,6 +193,7 @@ class ChatFragment : Fragment() {
 fun ChatContent(
     viewModel: ChatListViewModel,
     detailViewModel: ChatViewModel,
+    stickersViewModel: StickersViewModel,
     embeddingSupported: Boolean,
     selectedTab: Int,
     onSelectTab: (Int) -> Unit,
@@ -218,6 +221,7 @@ fun ChatContent(
         WideChatLayout(
             viewModel = viewModel,
             detailViewModel = detailViewModel,
+            stickersViewModel = stickersViewModel,
             selectedTab = selectedTab,
             onSelectTab = onSelectTab,
             onOpenArchivedThread = onOpenArchivedThread,
@@ -239,6 +243,7 @@ fun ChatContent(
 private fun WideChatLayout(
     viewModel: ChatListViewModel,
     detailViewModel: ChatViewModel,
+    stickersViewModel: StickersViewModel,
     selectedTab: Int,
     onSelectTab: (Int) -> Unit,
     onOpenArchivedThread: (ThreadDto) -> Unit,
@@ -311,12 +316,15 @@ private fun WideChatLayout(
                 }
                 ChatScreen(
                     viewModel = detailViewModel,
+                    chatId = chatId,
+                    threadId = selectedThreadId,
                     onBack = null,
                     onOpenGroupInfo = {
                         context.startActivity(
                             GroupInfoActivity.createIntent(context, chatId),
                         )
                     },
+                    stickersViewModel = stickersViewModel,
                     threadArchived = selectedThreadArchived,
                     onArchiveDone = {
                         selectedChatId = null

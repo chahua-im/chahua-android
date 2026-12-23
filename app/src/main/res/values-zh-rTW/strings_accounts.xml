@@ -1,0 +1,17 @@
+<resources>
+    <!-- 多帳號切換：同一裝置儲存多個已登入帳號，設定頁可直接切換，無需重新輸入密碼。 -->
+    <string name="accounts_title">帳號切換</string>
+    <string name="accounts_switch_hint">點選帳號即可切換，無需重新輸入密碼。</string>
+    <string name="accounts_add">新增帳號</string>
+    <string name="accounts_logout_one">登出該帳號</string>
+    <string name="accounts_logout_one_confirm">確定登出該帳號？</string>
+    <string name="accounts_logout_one_confirm_body">本機儲存的登入資訊會被刪除，之後需要重新登入。</string>
+    <string name="accounts_current">目前</string>
+    <string name="accounts_switched">已切換至 %1$s</string>
+    <string name="accounts_count_hint">共 %1$d 個帳號</string>
+    <string name="accounts_row_subtitle">UID：%1$d · %2$s</string>
+    <string name="accounts_unknown_user">未知帳號</string>
+    <string name="accounts_empty">還沒有儲存的帳號</string>
+    <string name="accounts_switch_failed">切換帳號失敗</string>
+    <string name="accounts_removed">已登出該帳號</string>
+</resources>
