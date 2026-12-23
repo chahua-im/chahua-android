@@ -6,7 +6,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.media.MediaRecorder
-import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -183,9 +182,11 @@ import net.paigu.chahua.data.models.UserDto
 import net.paigu.chahua.data.models.displayName
 import net.paigu.chahua.R
 import net.paigu.chahua.core.AppGraph
+import net.paigu.chahua.core.isMeteredNetwork
 import net.paigu.chahua.data.AppLocale
 import net.paigu.chahua.data.FontSizeOption
 import net.paigu.chahua.data.VideoCache
+import net.paigu.chahua.data.VoiceCache
 import net.paigu.chahua.data.models.StickerSummaryDto
 import net.paigu.chahua.ui.common.AuthAsyncImage
 import net.paigu.chahua.ui.common.UserAvatar
@@ -242,15 +243,6 @@ private const val MAX_IMAGE_UPLOAD_BYTES = 20L * 1024 * 1024
 
 /** 视频消息在屏幕上停留多久后开始预缓存。 */
 private const val VIDEO_PRECACHE_DWELL_MS = 1_300L
-
-/**
- * 当前网络是否按流量计费（移动网络 / 计费热点）。
- * 判断不出来时按"计费"处理：宁可少下一次，也不要白白跑掉用户的流量。
- */
-private fun isMeteredNetwork(context: Context): Boolean = runCatching {
-    val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-    manager.isActiveNetworkMetered
-}.getOrDefault(true)
 
 /** 自动预缓存的大小上限：超过这个体积的视频不自动缓存，只能用户手动点开。 */
 private const val MAX_AUTO_PRECACHE_BYTES = 100L * 1024 * 1024
@@ -978,18 +970,39 @@ internal fun ChatScreen(
                         as? ChatItem.Server)?.message
                 }
                 .flatMap { message -> message.attachments.filter { it.kind.startsWith("video") } }
-                .map { it.url to it.size }
+                .map { Triple(it.url, it.size, it.fileName) }
                 .distinct()
         }
             .debounce(VIDEO_PRECACHE_DWELL_MS)
             .collect { videos ->
                 // 计费网络下是否自动缓存由设置决定（默认允许）。
                 if (!videoPrecacheOnMetered && isMeteredNetwork(context)) return@collect
-                videos.forEach { (url, size) ->
+                videos.forEach { (url, size, fileName) ->
                     // 超过 100MB 的视频不自动缓存，交给用户手动点开（体积未知时按可缓存处理）。
-                    if (size <= MAX_AUTO_PRECACHE_BYTES) VideoCache.preCache(url, size)
+                    if (size <= MAX_AUTO_PRECACHE_BYTES) {
+                        VideoCache.preCache(
+                            url = url,
+                            totalHint = size,
+                            fileName = fileName,
+                            recordHistory = false,
+                        )
+                    }
                 }
             }
+    }
+    // 语音预缓存：进入聊天页后把当前时间线里已经加载出来的语音加入后台缓存，
+    // 不做计费网络限制；再次进入或加载更多消息时会继续补缺。
+    val voiceUrls = remember(messages) {
+        messages.flatMap { item ->
+            (item as? ChatItem.Server)?.message?.attachments
+                .orEmpty()
+                .filter { it.kind.startsWith("audio") }
+                .map { it.url }
+                .filter { it.isNotBlank() }
+        }.distinct()
+    }
+    LaunchedEffect(voiceUrls) {
+        if (voiceUrls.isNotEmpty()) VoiceCache.preload(voiceUrls)
     }
     LaunchedEffect(uiState.error) {
         uiState.error?.let {
@@ -1631,7 +1644,6 @@ internal fun ChatScreen(
                                 onDownloadFile = { url, fileName, kind ->
                                     // 应用级作用域下载：退出聊天页/Activity 也不会中断。
                                     MediaSaver.saveFileInBackground(
-                                        context = context,
                                         url = url,
                                         fileName = fileName,
                                         mime = kind,

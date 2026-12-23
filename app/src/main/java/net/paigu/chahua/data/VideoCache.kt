@@ -19,6 +19,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** 单个视频的缓存状态（UI 展示用）。 */
@@ -44,6 +46,13 @@ sealed interface VideoCacheState {
     data object Cached : VideoCacheState
 }
 
+/** 一个视频缓存条目（按 URL 聚合分片），用于按文件清理。 */
+data class VideoCacheItem(
+    val url: String,
+    val bytes: Long,
+    val lastUsedAt: Long,
+)
+
 /**
  * 视频磁盘缓存：预缓存与播放共用同一个 Media3 [SimpleCache]，
  * 已缓存的部分不会重复下载；超过上限按最近最少使用淘汰。
@@ -54,8 +63,8 @@ sealed interface VideoCacheState {
  */
 object VideoCache {
 
-    /** 缓存上限：512MB。 */
-    private const val MAX_CACHE_BYTES = 512L * 1024 * 1024
+    /** 默认缓存上限：512MB；用户可在设置中调整。 */
+    private const val DEFAULT_MAX_CACHE_BYTES = 512L * 1024 * 1024
 
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val READ_TIMEOUT_MS = 30_000
@@ -69,6 +78,12 @@ object VideoCache {
 
     @Volatile
     private var cache: SimpleCache? = null
+
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var maxCacheBytes: Long = DEFAULT_MAX_CACHE_BYTES
 
     private var userAgent: String = "chahua-android"
 
@@ -87,7 +102,10 @@ object VideoCache {
         context: Context,
         userAgent: String,
         headersFor: (String) -> Map<String, String>,
+        maxCacheBytes: Long = DEFAULT_MAX_CACHE_BYTES,
     ) {
+        appContext = context.applicationContext
+        this.maxCacheBytes = maxCacheBytes.coerceAtLeast(1L)
         this.userAgent = userAgent
         this.headersFor = headersFor
         open(context)
@@ -98,9 +116,32 @@ object VideoCache {
         val dir = File(context.cacheDir, "video_cache")
         cache = SimpleCache(
             dir,
-            LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES),
+            LeastRecentlyUsedCacheEvictor(maxCacheBytes),
             StandaloneDatabaseProvider(context),
         )
+    }
+
+    /** 当前视频缓存占用的字节数。 */
+    fun cacheSpace(): Long = runCatching { cache?.cacheSpace ?: 0L }.getOrDefault(0L)
+
+    /**
+     * 修改视频缓存上限：保留已缓存的数据，释放旧 [SimpleCache] 后按新上限重新打开。
+     * 调小时由新的 LRU 淘汰器在初始化时收缩；正在预缓存的任务会被取消，稍后可重新触发。
+     */
+    @Synchronized
+    fun setMaxCacheBytes(newMaxBytes: Long) {
+        val normalized = newMaxBytes.coerceAtLeast(1L)
+        if (normalized == maxCacheBytes) return
+        maxCacheBytes = normalized
+        val context = appContext ?: return
+        val closing = cache ?: return
+        jobs.keys.forEach { DownloadManager.onVideoCacheCanceled(it) }
+        jobs.values.forEach { it.cancel() }
+        jobs.clear()
+        _states.value = emptyMap()
+        cache = null
+        runCatching { closing.release() }
+        open(context)
     }
 
     /**
@@ -111,6 +152,7 @@ object VideoCache {
      * [Cache.removeResource] 才能两边一起清。清完目录后再调用 [reopen]。
      */
     fun clearAll() {
+        jobs.keys.forEach { DownloadManager.onVideoCacheCanceled(it) }
         jobs.values.forEach { it.cancel() }
         jobs.clear()
         _states.value = emptyMap()
@@ -126,6 +168,47 @@ object VideoCache {
 
     /** [clearAll] 之后重新打开缓存（沿用已记录的 User-Agent 与鉴权头）。 */
     fun reopen(context: Context) = open(context)
+
+    fun cachedItems(): List<VideoCacheItem> {
+        val activeCache = cache ?: return emptyList()
+        return runCatching {
+            activeCache.keys.mapNotNull { key ->
+                val spans = activeCache.getCachedSpans(key)
+                    .filter { it.isCached && it.file != null }
+                val bytes = spans.sumOf { span ->
+                    span.file?.length()?.takeIf { it > 0L } ?: span.length.coerceAtLeast(0L)
+                }
+                if (bytes <= 0L) {
+                    null
+                } else {
+                    VideoCacheItem(
+                        url = key,
+                        bytes = bytes,
+                        lastUsedAt = spans.maxOfOrNull { it.lastTouchTimestamp } ?: 0L,
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun remove(url: String): Boolean {
+        val running = jobs.remove(url)
+        if (running != null) {
+            running.cancel()
+            DownloadManager.onVideoCacheCanceled(url)
+        }
+        _states.update { it - url }
+        val activeCache = cache ?: return false
+        return runCatching {
+            activeCache.removeResource(url)
+            true
+        }.getOrDefault(false)
+    }
+
+    /** 取消某个视频的后台预缓存；任务清理时会通知下载页。 */
+    fun cancelPreCache(url: String) {
+        jobs[url]?.cancel()
+    }
 
     /**
      * 某个视频的缓存状态流：只在这条视频自身状态变化时通知，避免所有气泡一起重组。
@@ -242,14 +325,37 @@ object VideoCache {
      * 后台把整个视频写进缓存。[totalHint] 为附件里的大小（未知传 0），
      * 仅用于展示进度，不影响下载。
      */
-    fun preCache(url: String, totalHint: Long = 0L) {
+    fun preCache(
+        url: String,
+        totalHint: Long = 0L,
+        fileName: String? = null,
+        recordHistory: Boolean = true,
+    ) {
         if (url.isBlank() || cache == null) return
         if (isCached(url, totalHint)) {
             markCached(url)
+            DownloadManager.onVideoCacheCompleted(url)
             return
         }
-        if (jobs[url]?.isActive == true) return
-        _states.update { it + (url to VideoCacheState.Downloading(cachedBytes(url), totalHint)) }
+        if (jobs[url]?.isActive == true) {
+            DownloadManager.onVideoCacheStarted(
+                url = url,
+                totalHint = totalHint,
+                fileName = fileName,
+                recordHistory = recordHistory,
+                startBytes = cachedBytes(url),
+            )
+            return
+        }
+        val startBytes = cachedBytes(url)
+        _states.update { it + (url to VideoCacheState.Downloading(startBytes, totalHint)) }
+        DownloadManager.onVideoCacheStarted(
+            url = url,
+            totalHint = totalHint,
+            fileName = fileName,
+            recordHistory = recordHistory,
+            startBytes = startBytes,
+        )
         jobs[url] = scope.launch {
             val dataSource = cacheDataSource(url)
             // 节流：进度只用于展示，没必要每个缓冲块都推一次。
@@ -260,22 +366,33 @@ object VideoCache {
                 lastEmitAt = now
                 val total = if (requestLength > 0) requestLength else totalHint
                 _states.update { it + (url to VideoCacheState.Downloading(bytesCached, total)) }
+                DownloadManager.onVideoCacheProgress(url, bytesCached, total)
             }
             // DataSpec 不带长度：writer 会一直读到 EOF，正常返回就代表整段都写进缓存了。
             // 这条"写完了"的信号不依赖附件体积，所以优先采信；万一 writer 抛异常，
             // 再退回 isCached 按分片 + 内容长度判断。
-            val completed = runCatching {
+            val result = runCatching {
                 CacheWriter(dataSource, DataSpec.Builder().setUri(url).build(), null, progress)
                     .cache()
-            }.isSuccess
+            }
             runCatching { dataSource.close() }
-            jobs.remove(url)
+            val currentJob = coroutineContext[Job]
+            if (currentJob != null && jobs[url] === currentJob) jobs.remove(url)
+            val completed = result.isSuccess
             if (completed || isCached(url, totalHint)) {
                 markCached(url)
+                DownloadManager.onVideoCacheCompleted(url)
+            } else if (!isActive) {
+                _states.update { it - url }
+                DownloadManager.onVideoCacheCanceled(url)
             } else {
-                // 失败或被取消：回到未缓存状态，下次可以重试。
+                // 失败：回到未缓存状态，下次可以重试。
                 AppLog.d(TAG, "preCache 未完成 url=$url 已缓存字节=${cachedBytes(url)}")
                 _states.update { it - url }
+                DownloadManager.onVideoCacheFailed(
+                    url,
+                    result.exceptionOrNull()?.message ?: "视频缓存失败",
+                )
             }
         }
     }

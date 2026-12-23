@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -21,6 +22,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import net.paigu.chahua.core.AppGraph
+import net.paigu.chahua.core.ImageCacheGroup
 import net.paigu.chahua.data.models.MentionDto
 import net.paigu.chahua.data.models.MessagePreviewDto
 import net.paigu.chahua.R
@@ -36,14 +38,20 @@ fun AuthAsyncImage(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    cacheGroup: ImageCacheGroup = ImageCacheGroup.GENERAL,
 ) {
+    val generalLoader = AppGraph.chatImageLoader.collectAsState().value
     if (url.isNullOrBlank()) return
+    val loader = when (cacheGroup) {
+        ImageCacheGroup.GENERAL -> generalLoader ?: return
+        ImageCacheGroup.STABLE -> AppGraph.stableImageLoader
+    }
     AsyncImage(
         model = url,
         contentDescription = contentDescription,
         modifier = modifier,
         contentScale = contentScale,
-        imageLoader = AppGraph.imageLoader,
+        imageLoader = loader,
     )
 }
 
@@ -87,6 +95,7 @@ fun UserAvatar(
                 url = url,
                 contentDescription = name ?: stringResource(R.string.common_avatar_desc),
                 modifier = Modifier.size(size),
+                cacheGroup = ImageCacheGroup.STABLE,
             )
         } else {
             val initial = (name ?: "?").trim().take(1).uppercase(Locale.getDefault())

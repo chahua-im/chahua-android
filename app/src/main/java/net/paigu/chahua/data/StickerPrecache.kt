@@ -119,6 +119,16 @@ class StickerPrecache(
         }
     }
 
+    /** 关闭自动预缓存时取消当前轮；重新开启后允许补跑。 */
+    fun cancel() {
+        if (job?.isActive != true) return
+        job?.cancel()
+        job = null
+        // 被取消的这轮没有跑完，不能算作当前账号已预缓存。
+        precachedSessionKey = null
+        _state.update { it.copy(running = false) }
+    }
+
     private suspend fun precache() {
         _state.value = StickerPrecacheState(running = true)
 

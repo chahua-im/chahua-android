@@ -1,6 +1,7 @@
 package net.paigu.chahua.ui.chat.components
 
 import android.content.Context
+import android.net.Uri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import net.paigu.chahua.core.AppGraph
+import net.paigu.chahua.data.VoiceCache
 
 /**
  * 语音播放的进程级单例：同一时刻只有一条语音在播。
@@ -67,7 +69,10 @@ object VoicePlayback {
         }
         p.pause()
         p.clearMediaItems()
-        p.setMediaItem(MediaItem.fromUri(url))
+        val cached = VoiceCache.localFile(url)
+        val mediaUri = cached?.let { Uri.fromFile(it) } ?: Uri.parse(url)
+        if (cached != null) VoiceCache.touch(url)
+        p.setMediaItem(MediaItem.fromUri(mediaUri))
         p.setPlaybackSpeed(current.speed)
         p.prepare()
         p.play()

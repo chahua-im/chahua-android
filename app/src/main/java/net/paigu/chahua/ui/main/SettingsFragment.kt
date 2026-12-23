@@ -240,6 +240,7 @@ internal enum class SettingsPage(val titleRes: Int) {
     CHAT(R.string.settings_chat),
     SAVED_MESSAGES(R.string.settings_saved_messages),
     CACHE(R.string.settings_cache),
+    CACHE_FILES(R.string.settings_cache_files_title),
     LANGUAGE(R.string.settings_language),
     APPEARANCE(R.string.settings_appearance),
     STICKERS(R.string.settings_emoji_stickers),
@@ -321,6 +322,7 @@ private fun SettingsScreen(
             SettingsPage.READ_RECEIPTS -> navigate(SettingsPage.PRIVACY)
             SettingsPage.CACHE,
             SettingsPage.LANGUAGE -> navigate(SettingsPage.GENERAL)
+            SettingsPage.CACHE_FILES -> navigate(SettingsPage.CACHE)
             SettingsPage.STICKER_PACK -> {
                 selectedPackId = null
                 navigate(SettingsPage.STICKERS)
@@ -459,6 +461,11 @@ private fun SettingsScreen(
         SettingsPage.CACHE -> CacheScreen(
             viewModel = viewModel,
             onBack = { navigate(SettingsPage.GENERAL) },
+            onOpenFiles = { navigate(SettingsPage.CACHE_FILES) },
+        )
+        SettingsPage.CACHE_FILES -> CacheFilesScreen(
+            viewModel = viewModel,
+            onBack = { navigate(SettingsPage.CACHE) },
         )
         SettingsPage.LANGUAGE -> LanguageScreen(
             currentCode = settings.language,
@@ -484,6 +491,10 @@ private fun SettingsScreen(
             stickersViewModel = stickersViewModel,
             pinnedReactions = settings.pinnedReactions,
             onPinnedReactionsChange = viewModel::setPinnedReactions,
+            stickerPrecacheEnabled = settings.stickerPrecacheEnabled,
+            stickerPrecacheOnMetered = settings.stickerPrecacheOnMetered,
+            onStickerPrecacheEnabledChange = viewModel::setStickerPrecacheEnabled,
+            onStickerPrecacheOnMeteredChange = viewModel::setStickerPrecacheOnMetered,
             onBack = { navigate(SettingsPage.HOME) },
             onOpenPack = { packId ->
                 selectedPackId = packId

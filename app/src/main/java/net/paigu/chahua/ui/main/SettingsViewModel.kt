@@ -16,12 +16,15 @@ import kotlinx.coroutines.withContext
 import net.paigu.chahua.core.AppGraph
 import net.paigu.chahua.core.BatteryOptimization
 import net.paigu.chahua.R
+import net.paigu.chahua.data.CacheLimits
+import net.paigu.chahua.data.CacheCatalog
 import net.paigu.chahua.data.LinkOpenModeOption
 import net.paigu.chahua.data.SessionManager
 import net.paigu.chahua.data.local.ChatListSyncClock
 import net.paigu.chahua.data.UpdateChecker
 import net.paigu.chahua.data.VideoCache
 import net.paigu.chahua.data.VideoThumbnail
+import net.paigu.chahua.data.VoiceCache
 import java.io.File
 
 data class SettingsUiState(
@@ -31,12 +34,20 @@ data class SettingsUiState(
 
 data class CacheUiState(
     val totalBytes: Long = 0,
-    val coilBytes: Long = 0,
+    val chatImageBytes: Long = 0,
+    val stableImageBytes: Long = 0,
+    val videoBytes: Long = 0,
+    val voiceBytes: Long = 0,
     val computing: Boolean = false,
     val clearing: Boolean = false,
     val message: String? = null,
 )
 
+data class CacheFilesUiState(
+    val entries: List<CacheFileEntry> = emptyList(),
+    val loading: Boolean = false,
+    val message: String? = null,
+)
 data class UpdateUiState(
     val checking: Boolean = false,
     val updateAvailable: Boolean = false,
@@ -54,6 +65,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val _cacheState = MutableStateFlow(CacheUiState())
     val cacheState: StateFlow<CacheUiState> = _cacheState.asStateFlow()
 
+    private val _cacheFilesState = MutableStateFlow(CacheFilesUiState())
+    val cacheFilesState: StateFlow<CacheFilesUiState> = _cacheFilesState.asStateFlow()
     private val _updateState = MutableStateFlow(UpdateUiState())
     val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
 
@@ -332,6 +345,20 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { AppGraph.settings.setVideoPrecacheOnMetered(enabled) }
     }
 
+    fun setStickerPrecacheEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            AppGraph.settings.setStickerPrecacheEnabled(enabled)
+            AppGraph.applyStickerPrecacheSettings()
+        }
+    }
+
+    fun setStickerPrecacheOnMetered(enabled: Boolean) {
+        viewModelScope.launch {
+            AppGraph.settings.setStickerPrecacheOnMetered(enabled)
+            AppGraph.applyStickerPrecacheSettings()
+        }
+    }
+
     fun setDeveloperEnabled(enabled: Boolean) {
         viewModelScope.launch { AppGraph.settings.setDeveloperEnabled(enabled) }
     }
@@ -448,10 +475,16 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             _cacheState.value = _cacheState.value.copy(computing = true, message = null)
             val app = getApplication<Application>()
             val total = folderSize(app.cacheDir)
-            val coil = AppGraph.imageLoader.diskCache?.size ?: 0L
+            val chatImages = AppGraph.imageLoader.diskCache?.size ?: 0L
+            val stableImages = AppGraph.stableImageLoader.diskCache?.size ?: 0L
+            val video = VideoCache.cacheSpace()
+            val voice = VoiceCache.cacheSpace()
             _cacheState.value = _cacheState.value.copy(
                 totalBytes = total,
-                coilBytes = coil,
+                chatImageBytes = chatImages,
+                stableImageBytes = stableImages,
+                videoBytes = video,
+                voiceBytes = voice,
                 computing = false,
             )
         }
@@ -465,11 +498,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 // 视频缓存的索引在 databases/ 下：必须逐个删除资源（索引+分片一起清），
                 // 再删缓存目录，最后重开，否则会留下"索引说已缓存、文件没了"的脏条目。
                 VideoCache.clearAll()
+                VoiceCache.clearAll()
+                CacheCatalog.clear()
                 AppGraph.messageCache.clearAll()
                 AppGraph.chatListCache.clearAll()
                 ChatListSyncClock.reset()
                 AppGraph.imageLoader.diskCache?.clear()
                 AppGraph.imageLoader.memoryCache?.clear()
+                AppGraph.stableImageLoader.diskCache?.clear()
+                AppGraph.stableImageLoader.memoryCache?.clear()
                 VideoThumbnail.clearMemory()
                 app.cacheDir.listFiles()?.forEach { child ->
                     child.deleteRecursively()
@@ -486,6 +523,116 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun dismissCacheMessage() {
         _cacheState.value = _cacheState.value.copy(message = null)
+    }
+
+    fun loadCacheFiles() {
+        viewModelScope.launch {
+            _cacheFilesState.value = _cacheFilesState.value.copy(loading = true, message = null)
+            runCatching {
+                withContext(Dispatchers.IO) { CacheInventory.list(getApplication()) }
+            }.onSuccess { entries ->
+                _cacheFilesState.value = CacheFilesUiState(entries = entries, loading = false)
+            }.onFailure { error ->
+                _cacheFilesState.value = _cacheFilesState.value.copy(
+                    loading = false,
+                    message = getString(R.string.settings_cache_files_load_failed, error.message),
+                )
+            }
+        }
+    }
+
+    fun deleteCacheFile(entry: CacheFileEntry) {
+        viewModelScope.launch {
+            val deleted = runCatching {
+                withContext(Dispatchers.IO) { CacheInventory.delete(getApplication(), entry) }
+            }.getOrDefault(false)
+            reloadCacheFiles(
+                message = getString(
+                    if (deleted) R.string.settings_cache_file_deleted else R.string.settings_cache_file_delete_failed,
+                ),
+            )
+            loadCacheSize()
+        }
+    }
+
+    fun deleteCacheCategory(category: CacheCategory) {
+        viewModelScope.launch {
+            val count = runCatching {
+                withContext(Dispatchers.IO) {
+                    CacheInventory.deleteCategory(getApplication(), category)
+                }
+            }.getOrDefault(0)
+            reloadCacheFiles(
+                message = getString(R.string.settings_cache_category_deleted, count),
+            )
+            loadCacheSize()
+        }
+    }
+
+    fun dismissCacheFilesMessage() {
+        _cacheFilesState.value = _cacheFilesState.value.copy(message = null)
+    }
+
+    private suspend fun reloadCacheFiles(message: String?) {
+        val entries = runCatching {
+            withContext(Dispatchers.IO) { CacheInventory.list(getApplication()) }
+        }.getOrDefault(emptyList())
+        _cacheFilesState.value = CacheFilesUiState(
+            entries = entries,
+            loading = false,
+            message = message,
+        )
+    }
+
+    /** 保存并立即应用聊天图片缓存上限（MB）。 */
+    fun setChatImageCacheLimitMb(limitMb: Int) {
+        val normalized = CacheLimits.normalizeMb(limitMb)
+        viewModelScope.launch {
+            runCatching {
+                AppGraph.settings.setChatImageCacheLimitMb(normalized)
+                withContext(Dispatchers.IO) { AppGraph.applyChatImageCacheLimit() }
+            }.onSuccess {
+                loadCacheSize()
+            }.onFailure {
+                _cacheState.value = _cacheState.value.copy(
+                    message = getString(R.string.settings_cache_limit_apply_failed, it.message),
+                )
+            }
+        }
+    }
+
+    /** 保存并立即应用视频缓存上限（MB）。 */
+    fun setVideoCacheLimitMb(limitMb: Int) {
+        val normalized = CacheLimits.normalizeMb(limitMb)
+        viewModelScope.launch {
+            runCatching {
+                AppGraph.settings.setVideoCacheLimitMb(normalized)
+                withContext(Dispatchers.IO) { AppGraph.applyVideoCacheLimit() }
+            }.onSuccess {
+                loadCacheSize()
+            }.onFailure {
+                _cacheState.value = _cacheState.value.copy(
+                    message = getString(R.string.settings_cache_limit_apply_failed, it.message),
+                )
+            }
+        }
+    }
+
+    /** 保存并立即应用语音缓存上限（MB）。 */
+    fun setVoiceCacheLimitMb(limitMb: Int) {
+        val normalized = CacheLimits.normalizeMb(limitMb)
+        viewModelScope.launch {
+            runCatching {
+                AppGraph.settings.setVoiceCacheLimitMb(normalized)
+                withContext(Dispatchers.IO) { AppGraph.applyVoiceCacheLimit() }
+            }.onSuccess {
+                loadCacheSize()
+            }.onFailure {
+                _cacheState.value = _cacheState.value.copy(
+                    message = getString(R.string.settings_cache_limit_apply_failed, it.message),
+                )
+            }
+        }
     }
 
     fun logout() {

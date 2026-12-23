@@ -137,6 +137,7 @@ data class MediaViewerItem(
     val url: String,
     val kind: String,
     val fileName: String? = null,
+    val sizeBytes: Long = 0L,
 )
 
 /**
@@ -177,8 +178,14 @@ class MediaViewerActivity : ComponentActivity() {
                 .putExtra(EXTRA_HIDE_CONTROLS, hideControls)
 
         /** 打开单个媒体（视频 / 群资料附件等，无滑动切换）。 */
-        fun createIntent(context: Context, url: String, kind: String, fileName: String? = null): Intent =
-            createIntent(context, listOf(MediaViewerItem(url, kind, fileName)), 0)
+        fun createIntent(
+            context: Context,
+            url: String,
+            kind: String,
+            fileName: String? = null,
+            sizeBytes: Long = 0L,
+        ): Intent =
+            createIntent(context, listOf(MediaViewerItem(url, kind, fileName, sizeBytes)), 0)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -250,7 +257,12 @@ private fun MediaViewerScreen(
         MediaSaver.saveToGalleryInBackground(
             context = context,
             requests = requests.map {
-                MediaSaveRequest(url = it.url, kind = it.kind, fileName = it.fileName)
+                MediaSaveRequest(
+                    url = it.url,
+                    kind = it.kind,
+                    fileName = it.fileName,
+                    sizeBytes = it.sizeBytes,
+                )
             },
             onResult = { saved, failed, firstError ->
                 val message = when {

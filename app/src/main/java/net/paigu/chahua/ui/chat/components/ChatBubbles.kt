@@ -53,10 +53,12 @@ import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -91,8 +93,14 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.launch
 import net.paigu.chahua.R
+import net.paigu.chahua.core.ImageCacheGroup
 import net.paigu.chahua.data.FontSizeOption
+import net.paigu.chahua.data.DownloadKind
+import net.paigu.chahua.data.DownloadManager
+import net.paigu.chahua.data.DownloadStatus
+import net.paigu.chahua.data.DownloadTask
 import net.paigu.chahua.data.SessionManager
+import net.paigu.chahua.data.models.AttachmentDto
 import net.paigu.chahua.data.models.MessageDto
 import net.paigu.chahua.data.models.UserDto
 import net.paigu.chahua.data.models.canForward
@@ -108,6 +116,7 @@ import net.paigu.chahua.ui.common.formatTime
 import net.paigu.chahua.ui.common.markdown.rememberChatMarkdownText
 import net.paigu.chahua.ui.common.renderMentionsAsText
 import net.paigu.chahua.ui.media.MediaViewerItem
+import net.paigu.chahua.ui.main.formatBytes
 import net.paigu.chahua.ui.share.DeepLinks
 import net.paigu.chahua.ui.theme.LocalAppSettings
 import kotlin.math.roundToInt
@@ -408,6 +417,7 @@ internal fun MessageBubble(
                                     onLongClick = { menuExpanded = true },
                                 ),
                             contentScale = ContentScale.Fit,
+                            cacheGroup = ImageCacheGroup.STABLE,
                         )
                     }
                     if (message.messageType == "audio") {
@@ -425,7 +435,7 @@ internal fun MessageBubble(
                         it.kind.startsWith("image") || it.kind.startsWith("video")
                     }
                     fun mediaViewerItems() = mediaAttachments.map {
-                        MediaViewerItem(it.url, it.kind, it.fileName)
+                        MediaViewerItem(it.url, it.kind, it.fileName, it.size)
                     }
                     // 两张以上图片/视频走相册方格；单张仍按原尺寸展示。
                     val visualAttachments = message.attachments.filter {
@@ -481,42 +491,11 @@ internal fun MessageBubble(
                                 )
                             }
                             else -> {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .combinedClickable(
-                                            onClick = {
-                                                onDownloadFile(
-                                                    attachment.url,
-                                                    attachment.fileName,
-                                                    attachment.kind,
-                                                )
-                                            },
-                                            onLongClick = { menuExpanded = true },
-                                        )
-                                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(
-                                        Icons.Filled.AttachFile,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = attachment.fileName,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Icon(
-                                        Icons.Filled.FileDownload,
-                                        contentDescription = stringResource(R.string.chat_file_download),
-                                        modifier = Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
+                                FileAttachmentBubble(
+                                    attachment = attachment,
+                                    onDownloadFile = onDownloadFile,
+                                    onLongClick = { menuExpanded = true },
+                                )
                             }
                         }
                     }
@@ -860,6 +839,135 @@ internal fun MessageBubble(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FileAttachmentBubble(
+    attachment: AttachmentDto,
+    onDownloadFile: (url: String, fileName: String?, kind: String) -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val tasks by DownloadManager.tasks.collectAsState()
+    val task = tasks.firstOrNull {
+        it.kind == DownloadKind.FILE && it.url == attachment.url
+    }
+    val running = task?.isActive == true
+
+    Column(
+        modifier = Modifier
+            .widthIn(max = 280.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .combinedClickable(
+                onClick = {
+                    if (!running) {
+                        onDownloadFile(
+                            attachment.url,
+                            attachment.fileName,
+                            attachment.kind,
+                        )
+                    }
+                },
+                onLongClick = onLongClick,
+            )
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Filled.AttachFile,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = attachment.fileName,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 200.dp),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            if (running) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                Icon(
+                    Icons.Filled.FileDownload,
+                    contentDescription = stringResource(R.string.chat_file_download),
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+        if (task != null) {
+            when (task.status) {
+                DownloadStatus.RUNNING -> {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val progress = task.progress
+                    if (progress != null) {
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = fileDownloadProgressText(task),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                DownloadStatus.FAILED -> {
+                    Text(
+                        text = task.error ?: stringResource(R.string.downloads_status_failed),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                DownloadStatus.CANCELED -> {
+                    Text(
+                        text = stringResource(R.string.downloads_status_canceled),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                DownloadStatus.COMPLETED -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun fileDownloadProgressText(task: DownloadTask): String {
+    val speed = if (task.speedBytesPerSec > 0L) {
+        formatBytes(task.speedBytesPerSec) + "/s"
+    } else {
+        "--"
+    }
+    return if (task.totalBytes > 0L) {
+        val percent = ((task.downloadedBytes * 100L) / task.totalBytes)
+            .coerceIn(0L, 100L)
+            .toInt()
+        stringResource(
+            R.string.downloads_progress_text,
+            percent,
+            formatBytes(task.downloadedBytes),
+            formatBytes(task.totalBytes),
+            speed,
+        )
+    } else {
+        stringResource(
+            R.string.downloads_progress_unknown,
+            formatBytes(task.downloadedBytes),
+            speed,
+        )
+    }
+}
+
 internal fun chatItemKey(item: ChatItem): String = when (item) {
     is ChatItem.Server -> "s:${item.message.id}"
     is ChatItem.Pending -> "p:${item.pending.clientGeneratedId}"
@@ -918,6 +1026,7 @@ internal fun PendingBubble(
                         modifier = Modifier
                             .size(80.dp),
                         contentScale = ContentScale.Fit,
+                        cacheGroup = ImageCacheGroup.STABLE,
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                 }

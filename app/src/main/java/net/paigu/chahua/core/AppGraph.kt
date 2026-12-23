@@ -5,8 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.content.ContextCompat
+import coil3.EventListener
 import coil3.ImageLoader
+import coil3.disk.DiskCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
 import coil3.request.crossfade
 import coil3.svg.SvgDecoder
 import coil3.util.DebugLogger
@@ -17,20 +21,28 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import net.paigu.chahua.data.ApiClient
 import net.paigu.chahua.data.AppLog
+import net.paigu.chahua.data.CacheCatalog
+import net.paigu.chahua.data.CacheLimits
 import net.paigu.chahua.data.ChatApi
 import net.paigu.chahua.data.ChatEngine
 import net.paigu.chahua.data.ChatStore
+import net.paigu.chahua.data.DownloadManager
 import net.paigu.chahua.data.ErrorLoggingInterceptor
 import net.paigu.chahua.data.PushRegistration
 import net.paigu.chahua.data.SessionManager
 import net.paigu.chahua.data.SettingsManager
+import net.paigu.chahua.data.shouldAutoPrecacheStickers
 import net.paigu.chahua.data.StickerPrecache
 import net.paigu.chahua.data.SyncManager
 import net.paigu.chahua.data.UserAgentInterceptor
 import net.paigu.chahua.data.VideoCache
+import net.paigu.chahua.data.VoiceCache
 import net.paigu.chahua.data.local.MessageCacheStore
 import net.paigu.chahua.data.realtime.ConversationWatchManager
 import net.paigu.chahua.data.realtime.MessageSyncManager
@@ -38,13 +50,23 @@ import net.paigu.chahua.data.realtime.PrefsSyncCursorStore
 import net.paigu.chahua.data.realtime.PresenceManager
 import net.paigu.chahua.service.ChatMessagingService
 import net.paigu.chahua.R
+import net.paigu.chahua.ui.media.MediaSaver
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okio.Path.Companion.toOkioPath
+import java.io.File
+
+/** 图片缓存分组：普通聊天图片有上限，头像 / 表情包使用独立缓存。 */
+enum class ImageCacheGroup { GENERAL, STABLE }
 
 /**
  * 轻量手动依赖注入容器：应用启动时初始化一次，供 ViewModel / Service / 图片加载共享。
  */
 object AppGraph {
+
+    /** 沿用 Coil 在 Android 上的默认缓存目录，升级后仍可复用已有普通图片缓存。 */
+    private const val CHAT_IMAGE_CACHE_DIR = "coil3_disk_cache"
+    private const val STABLE_IMAGE_CACHE_DIR = "stable_image_cache"
 
     lateinit var app: Application
         private set
@@ -85,6 +107,14 @@ object AppGraph {
     lateinit var imageLoader: ImageLoader
         private set
 
+    /** 头像、表情包等几乎不变的图片使用独立 ImageLoader 和独立磁盘缓存。 */
+    lateinit var stableImageLoader: ImageLoader
+        private set
+
+    /** 聊天图片的 ImageLoader 可能因修改缓存上限被重建，Compose 通过它自动换用新实例。 */
+    private val _chatImageLoader = MutableStateFlow<ImageLoader?>(null)
+    val chatImageLoader: StateFlow<ImageLoader?> = _chatImageLoader.asStateFlow()
+
     lateinit var stickerPrecache: StickerPrecache
         private set
 
@@ -104,10 +134,14 @@ object AppGraph {
 
     fun init(application: Application) {
         app = application
+        CacheCatalog.init(application)
         session = SessionManager(application)
         settings = SettingsManager(application)
         apiClient = ApiClient(session, application)
         api = ChatApi(apiClient, session)
+        DownloadManager.init(application) { url, fileName, mime, onProgress ->
+            MediaSaver.downloadFile(application, url, fileName, mime, onProgress)
+        }
         store = ChatStore()
         store.currentUid = { session.snapshot().me?.uid ?: -1 }
         messageCache = MessageCacheStore(java.io.File(application.filesDir, "message-cache"))
@@ -190,13 +224,37 @@ object AppGraph {
                 else -> Unit
             }
         }
-        imageLoader = buildImageLoader(application, session)
-        stickerPrecache = StickerPrecache(application, api, session, imageLoader)
+        val initialSettings = settings.snapshot()
+        imageLoader = buildImageLoader(
+            application,
+            session,
+            buildDiskCache(
+                application,
+                CHAT_IMAGE_CACHE_DIR,
+                CacheLimits.bytesFromMb(initialSettings.chatImageCacheLimitMb),
+            ),
+            ImageCacheGroup.GENERAL,
+        )
+        _chatImageLoader.value = imageLoader
+        stableImageLoader = buildImageLoader(
+            application,
+            session,
+            buildDiskCache(application, STABLE_IMAGE_CACHE_DIR, Long.MAX_VALUE),
+            ImageCacheGroup.STABLE,
+        )
+        stickerPrecache = StickerPrecache(application, api, session, stableImageLoader)
         // 视频缓存：预缓存与播放共用；只有服务端同源地址才带鉴权头。
         VideoCache.init(
             context = application,
             userAgent = application.getString(R.string.x_user_agent),
             headersFor = session::authHeadersFor,
+            maxCacheBytes = CacheLimits.bytesFromMb(initialSettings.videoCacheLimitMb),
+        )
+        VoiceCache.init(
+            context = application,
+            client = apiClient.okHttpClient,
+            headersFor = session::authHeadersFor,
+            maxCacheBytes = CacheLimits.bytesFromMb(initialSettings.voiceCacheLimitMb),
         )
     }
 
@@ -236,7 +294,53 @@ object AppGraph {
 
     /** 进入 App 后触发表情包预缓存（后台执行，失败静默，下次进入自动重试）。 */
     fun startStickerPrecache() {
+        if (!settings.snapshot().shouldAutoPrecacheStickers(isMeteredNetwork(app))) return
         stickerPrecache.start()
+    }
+
+    /** 表情预缓存开关或计费网络设置变化后调用：条件允许就补跑，否则停止当前轮。 */
+    fun applyStickerPrecacheSettings() {
+        if (settings.snapshot().shouldAutoPrecacheStickers(isMeteredNetwork(app))) {
+            stickerPrecache.start()
+        } else {
+            stickerPrecache.cancel()
+        }
+    }
+
+    fun imageLoaderFor(group: ImageCacheGroup): ImageLoader = when (group) {
+        ImageCacheGroup.GENERAL -> imageLoader
+        ImageCacheGroup.STABLE -> stableImageLoader
+    }
+
+    /**
+     * 聊天图片缓存上限变更后调用：关闭旧缓存（释放 journal 锁），按新上限在同一目录重建
+     * ImageLoader，并通过 [chatImageLoader] 通知 Compose 换用新实例。
+     */
+    @Synchronized
+    fun applyChatImageCacheLimit() {
+        val newLimitBytes = CacheLimits.bytesFromMb(settings.snapshot().chatImageCacheLimitMb)
+        val previous = imageLoader
+        previous.memoryCache?.clear()
+        previous.diskCache?.shutdown()
+        val diskCache = buildDiskCache(app, CHAT_IMAGE_CACHE_DIR, newLimitBytes)
+        imageLoader = buildImageLoader(
+            app,
+            session,
+            diskCache,
+            ImageCacheGroup.GENERAL,
+        )
+        _chatImageLoader.value = imageLoader
+        triggerDiskCacheTrim(diskCache)
+    }
+
+    /** 视频缓存上限变更后调用，保留已有缓存数据并按新上限重新打开 SimpleCache。 */
+    fun applyVideoCacheLimit() {
+        VideoCache.setMaxCacheBytes(CacheLimits.bytesFromMb(settings.snapshot().videoCacheLimitMb))
+    }
+
+    /** 语音缓存上限变更后调用，按新上限做 LRU 裁剪。 */
+    fun applyVoiceCacheLimit() {
+        VoiceCache.setMaxCacheBytes(CacheLimits.bytesFromMb(settings.snapshot().voiceCacheLimitMb))
     }
 
     /** 登录态下补齐 FCM 推送订阅（后台执行，失败静默；令牌刷新由 FCM 回调上报）。 */
@@ -256,7 +360,35 @@ object AppGraph {
         startMessaging(context)
     }
 
-    private fun buildImageLoader(context: Context, session: SessionManager): ImageLoader {
+    private fun buildDiskCache(
+        context: Context,
+        dirName: String,
+        maxSizeBytes: Long,
+    ): DiskCache = DiskCache.Builder()
+        .directory(File(context.cacheDir, dirName).toOkioPath())
+        .maxSizeBytes(maxSizeBytes)
+        .build()
+
+    /**
+     * Coil 只在写入提交后的后台清理里按 maxSize 收缩。调低上限并重建缓存后，
+     * 写一个临时条目触发清理，让已有缓存不必等到下一次正常图片写入才被裁剪。
+     */
+    private fun triggerDiskCacheTrim(diskCache: DiskCache) {
+        val key = "__cache_limit_trim_${System.nanoTime()}"
+        runCatching {
+            val editor = diskCache.openEditor(key) ?: return
+            editor.data.toFile().writeBytes(ByteArray(1))
+            editor.commit()
+            diskCache.remove(key)
+        }
+    }
+
+    private fun buildImageLoader(
+        context: Context,
+        session: SessionManager,
+        diskCache: DiskCache,
+        cacheGroup: ImageCacheGroup,
+    ): ImageLoader {
         val authInterceptor = Interceptor { chain ->
             val request = chain.request()
             val headers = session.authHeadersFor(request.url)
@@ -271,6 +403,15 @@ object AppGraph {
             .addInterceptor(UserAgentInterceptor(context.getString(R.string.x_user_agent)))
             .build()
         return ImageLoader.Builder(context)
+            .diskCache(diskCache)
+            .eventListener(object : EventListener() {
+                override fun onSuccess(request: ImageRequest, result: SuccessResult) {
+                    val url = request.data as? String ?: return
+                    if (url.startsWith("http://") || url.startsWith("https://")) {
+                        CacheCatalog.recordImage(url, stable = cacheGroup == ImageCacheGroup.STABLE)
+                    }
+                }
+            })
             .components {
                 add(OkHttpNetworkFetcherFactory(client))
                 add(GifDecoder.Factory())

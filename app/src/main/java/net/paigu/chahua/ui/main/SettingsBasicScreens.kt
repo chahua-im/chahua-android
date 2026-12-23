@@ -1,4 +1,4 @@
-﻿package net.paigu.chahua.ui.main
+package net.paigu.chahua.ui.main
 
 import android.app.Activity
 import android.content.ClipData
@@ -128,6 +128,7 @@ import kotlin.math.sqrt
 import net.paigu.chahua.BuildConfig
 import net.paigu.chahua.R
 import net.paigu.chahua.data.AppLanguage
+import net.paigu.chahua.data.CacheLimits
 import net.paigu.chahua.data.FontSizeOption
 import net.paigu.chahua.data.LinkOpenModeOption
 import net.paigu.chahua.data.LogLevelOption
@@ -652,10 +653,13 @@ internal fun LanguageScreen(
 internal fun CacheScreen(
     viewModel: SettingsViewModel,
     onBack: () -> Unit,
+    onOpenFiles: () -> Unit,
 ) {
     val cacheState by viewModel.cacheState.collectAsState()
+    val settings by viewModel.settingsState.collectAsState(initial = AppGraph.settings.snapshot())
     val context = LocalContext.current
     var showConfirm by rememberSaveable { mutableStateOf(false) }
+    var limitTarget by remember { mutableStateOf<CacheLimitTarget?>(null) }
 
     LaunchedEffect(Unit) { viewModel.loadCacheSize() }
     LaunchedEffect(cacheState.message) {
@@ -711,13 +715,78 @@ internal fun CacheScreen(
                 HorizontalDivider()
                 CacheDetailRow(
                     label = stringResource(R.string.settings_cache_images),
-                    bytes = cacheState.coilBytes,
+                    bytes = cacheState.chatImageBytes,
+                )
+                HorizontalDivider()
+                CacheDetailRow(
+                    label = stringResource(R.string.settings_cache_stable_images),
+                    bytes = cacheState.stableImageBytes,
+                )
+                HorizontalDivider()
+                CacheDetailRow(
+                    label = stringResource(R.string.settings_cache_video),
+                    bytes = cacheState.videoBytes,
+                )
+                HorizontalDivider()
+                CacheDetailRow(
+                    label = stringResource(R.string.settings_cache_voice),
+                    bytes = cacheState.voiceBytes,
                 )
                 HorizontalDivider()
                 CacheDetailRow(
                     label = stringResource(R.string.settings_cache_other),
-                    bytes = (cacheState.totalBytes - cacheState.coilBytes).coerceAtLeast(0L),
+                    bytes = (
+                        cacheState.totalBytes -
+                            cacheState.chatImageBytes -
+                            cacheState.stableImageBytes -
+                            cacheState.videoBytes -
+                            cacheState.voiceBytes
+                        ).coerceAtLeast(0L),
                 )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_cache_limits_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_cache_unlimited_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    CacheLimitRow(
+                        label = stringResource(R.string.settings_cache_limit_chat_images),
+                        currentBytes = cacheState.chatImageBytes,
+                        limitMb = settings.chatImageCacheLimitMb,
+                        onClick = { limitTarget = CacheLimitTarget.CHAT_IMAGES },
+                    )
+                    HorizontalDivider()
+                    CacheLimitRow(
+                        label = stringResource(R.string.settings_cache_limit_video),
+                        currentBytes = cacheState.videoBytes,
+                        limitMb = settings.videoCacheLimitMb,
+                        onClick = { limitTarget = CacheLimitTarget.VIDEO },
+                    )
+                    HorizontalDivider()
+                    CacheLimitRow(
+                        label = stringResource(R.string.settings_cache_limit_voice),
+                        currentBytes = cacheState.voiceBytes,
+                        limitMb = settings.voiceCacheLimitMb,
+                        onClick = { limitTarget = CacheLimitTarget.VOICE },
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = onOpenFiles,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.settings_cache_files_open))
             }
             Spacer(modifier = Modifier.height(24.dp))
             Button(
@@ -759,6 +828,137 @@ internal fun CacheScreen(
             },
         )
     }
+
+    limitTarget?.let { target ->
+        CacheLimitDialog(
+            target = target,
+            currentLimitMb = when (target) {
+                CacheLimitTarget.CHAT_IMAGES -> settings.chatImageCacheLimitMb
+                CacheLimitTarget.VIDEO -> settings.videoCacheLimitMb
+                CacheLimitTarget.VOICE -> settings.voiceCacheLimitMb
+            },
+            onDismiss = { limitTarget = null },
+            onConfirm = { limitMb ->
+                when (target) {
+                    CacheLimitTarget.CHAT_IMAGES -> viewModel.setChatImageCacheLimitMb(limitMb)
+                    CacheLimitTarget.VIDEO -> viewModel.setVideoCacheLimitMb(limitMb)
+                    CacheLimitTarget.VOICE -> viewModel.setVoiceCacheLimitMb(limitMb)
+                }
+                limitTarget = null
+            },
+        )
+    }
+}
+
+private enum class CacheLimitTarget { CHAT_IMAGES, VIDEO, VOICE }
+
+@Composable
+private fun CacheLimitRow(
+    label: String,
+    currentBytes: Long,
+    limitMb: Int,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                text = stringResource(
+                    R.string.settings_cache_limit_usage,
+                    formatBytes(currentBytes),
+                    limitMb,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        Text(
+            text = "$limitMb MB",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
+@Composable
+private fun CacheLimitDialog(
+    target: CacheLimitTarget,
+    currentLimitMb: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit,
+) {
+    var input by remember(target, currentLimitMb) { mutableStateOf(currentLimitMb.toString()) }
+    val parsed = CacheLimits.parseMb(input)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                stringResource(
+                    when (target) {
+                        CacheLimitTarget.CHAT_IMAGES -> R.string.settings_cache_limit_chat_images
+                        CacheLimitTarget.VIDEO -> R.string.settings_cache_limit_video
+                        CacheLimitTarget.VOICE -> R.string.settings_cache_limit_voice
+                    },
+                ),
+            )
+        },
+        text = {
+            Column {
+                Text(
+                    stringResource(
+                        R.string.settings_cache_limit_dialog_desc,
+                        CacheLimits.MIN_MB,
+                        CacheLimits.MAX_MB,
+                    ),
+                )
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { value ->
+                        if (value.length <= 5 && value.all { it.isDigit() }) input = value
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    label = { Text(stringResource(R.string.settings_cache_limit_unit)) },
+                    isError = input.isNotEmpty() && parsed == null,
+                    supportingText = {
+                        if (input.isNotEmpty() && parsed == null) {
+                            Text(
+                                stringResource(
+                                    R.string.settings_cache_limit_invalid,
+                                    CacheLimits.MIN_MB,
+                                    CacheLimits.MAX_MB,
+                                ),
+                            )
+                        }
+                    },
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { parsed?.let(onConfirm) },
+                enabled = parsed != null,
+            ) {
+                Text(stringResource(R.string.settings_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.settings_cancel))
+            }
+        },
+    )
 }
 
 @Composable
