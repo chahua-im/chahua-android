@@ -23,6 +23,7 @@ import net.paigu.chahua.data.VideoCache
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 
@@ -37,6 +38,7 @@ data class MediaSaveRequest(
 object MediaSaver {
 
     private const val TAG = "MediaSaver"
+    private const val MAX_INSERT_RETRIES = 8
 
     /**
      * 与应用同生命周期的作用域：保存过程中退出界面 / 销毁 Activity
@@ -114,6 +116,8 @@ object MediaSaver {
      *
      * 缓存不可用时回退到网络下载（没在本地看过 / 播过、被 LRU 淘汰、用户清过缓存、
      * 视频还有空洞等），两条路径写入相册的逻辑完全一致。
+     * 回退只针对「缓存没有 / 读取缓存失败」；已经拿到字节后的相册写入失败会直接抛出，
+     * 不再重新下载一遍来掩盖真正的错误。
      *
      * Android 10+ 走 MediaStore（无需权限）；Android 9 及以下写入公共目录，需要 WRITE_EXTERNAL_STORAGE 权限。
      */
@@ -124,10 +128,8 @@ object MediaSaver {
         fileName: String?,
     ): String = withContext(Dispatchers.IO) {
         val isVideo = kind.startsWith("video")
-        val mime = kind
-            .takeIf { it.startsWith("image/") || it.startsWith("video/") }
-            ?: if (isVideo) "video/mp4" else "image/jpeg"
-        val name = buildName(url, fileName, isVideo, mime)
+        val mime = galleryMimeType(kind, fileName, url, isVideo)
+        val name = galleryDisplayName(url, fileName, isVideo, mime)
 
         val fromCache = if (isVideo) {
             copyFromVideoCache(context, url, mime, name)
@@ -152,15 +154,16 @@ object MediaSaver {
         fileName: String?,
         mime: String,
     ): String = withContext(Dispatchers.IO) {
-        val name = buildDownloadName(url, fileName, mime)
+        val resolvedMime = downloadMimeType(mime, fileName, url)
+        val name = buildDownloadName(url, fileName, resolvedMime)
         val response = AppGraph.apiClient.okHttpClient.newCall(authRequest(url)).execute()
         response.use { r ->
             if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
             val body = r.body ?: throw IOException("Empty response body")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                writeFileToDownloads(context, body.byteStream(), mime, name)
+                writeFileToDownloads(context, body.byteStream(), resolvedMime, name)
             } else {
-                writeFileToLegacyDownloads(context, body.byteStream(), mime, name)
+                writeFileToLegacyDownloads(context, body.byteStream(), resolvedMime, name)
             }
         }
         name
@@ -178,14 +181,18 @@ object MediaSaver {
         name: String,
     ): Boolean {
         val stream = runCatching { VideoCache.openCachedStream(url) }.getOrNull() ?: return false
-        return stream.use { input ->
-            runCatching {
+        return stream.asCacheSource().use { input ->
+            try {
                 writeToGallery(context, input, true, mime, name)
-            }.onSuccess {
                 AppLog.d(TAG, "保存命中视频缓存: $url")
-            }.onFailure {
-                AppLog.w(TAG, "读取视频缓存失败，改为下载: ${it.message}")
-            }.isSuccess
+                true
+            } catch (e: CacheReadException) {
+                AppLog.w(TAG, "读取视频缓存失败，改为下载: ${e.message}")
+                false
+            } catch (e: Exception) {
+                AppLog.w(TAG, "从视频缓存写入相册失败: ${e.message}")
+                throw e
+            }
         }
     }
 
@@ -203,13 +210,23 @@ object MediaSaver {
         val snapshot = openCachedImage(url) ?: return false
         // 拷贝期间必须保持 snapshot 打开：打开状态下该条目不会被 LRU 清理或改写。
         return snapshot.use { snap ->
-            runCatching {
-                writeToGallery(context, snap.data.toFile().inputStream(), false, mime, name)
-            }.onSuccess {
-                AppLog.d(TAG, "保存命中图片缓存: $url")
-            }.onFailure {
+            val raw = runCatching { snap.data.toFile().inputStream() }.getOrElse {
                 AppLog.w(TAG, "读取图片缓存失败，改为下载: ${it.message}")
-            }.isSuccess
+                return false
+            }
+            raw.asCacheSource().use { input ->
+                try {
+                    writeToGallery(context, input, false, mime, name)
+                    AppLog.d(TAG, "保存命中图片缓存: $url")
+                    true
+                } catch (e: CacheReadException) {
+                    AppLog.w(TAG, "读取图片缓存失败，改为下载: ${e.message}")
+                    false
+                } catch (e: Exception) {
+                    AppLog.w(TAG, "从图片缓存写入相册失败: ${e.message}")
+                    throw e
+                }
+            }
         }
     }
 
@@ -258,31 +275,32 @@ object MediaSaver {
         mime: String,
         name: String,
     ) {
+        // 注意末尾的斜杠：MediaStore 按 RELATIVE_PATH 归组，后续按相同值查询重名。
+        val relativePath = if (isVideo) {
+            "${Environment.DIRECTORY_MOVIES}/Chahua/"
+        } else {
+            "${Environment.DIRECTORY_PICTURES}/Chahua/"
+        }
         val collection = if (isVideo) {
             MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         } else {
             MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         }
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(
-                MediaStore.MediaColumns.RELATIVE_PATH,
-                if (isVideo) "${Environment.DIRECTORY_MOVIES}/Chahua" else "${Environment.DIRECTORY_PICTURES}/Chahua",
-            )
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-        val uri = context.contentResolver.insert(collection, values)
-            ?: throw IOException("MediaStore insert failed")
+        val uri = insertMediaStoreEntry(
+            context = context,
+            collection = collection,
+            relativePath = relativePath,
+            mime = mime,
+            name = name,
+        )
         try {
             val out = context.contentResolver.openOutputStream(uri)
                 ?: throw IOException("MediaStore open failed")
             out.use { output ->
                 input.use { it.copyTo(output) }
             }
-            values.clear()
-            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-            context.contentResolver.update(uri, values, null, null)
+            val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+            context.contentResolver.update(uri, done, null, null)
         } catch (e: Exception) {
             context.contentResolver.delete(uri, null, null)
             throw e
@@ -301,7 +319,7 @@ object MediaSaver {
             if (isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES,
         )
         val dir = File(baseDir, "Chahua").apply { mkdirs() }
-        val file = File(dir, uniqueLegacyName(dir, name, isVideo, mime))
+        val file = File(dir, uniqueLegacyName(dir, name, mime))
         FileOutputStream(file).use { out ->
             input.use { it.copyTo(out) }
         }
@@ -316,27 +334,86 @@ object MediaSaver {
         mime: String,
         name: String,
     ) {
+        val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/Chahua/"
         val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, mime.ifBlank { "application/octet-stream" })
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Chahua")
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-        val uri = context.contentResolver.insert(collection, values)
-            ?: throw IOException("MediaStore insert failed")
+        val uri = insertMediaStoreEntry(
+            context = context,
+            collection = collection,
+            relativePath = relativePath,
+            mime = mime.ifBlank { "application/octet-stream" },
+            name = name,
+        )
         try {
             val out = context.contentResolver.openOutputStream(uri)
                 ?: throw IOException("MediaStore open failed")
             out.use { output ->
                 input.use { it.copyTo(output) }
             }
-            values.clear()
-            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
-            context.contentResolver.update(uri, values, null, null)
+            val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+            context.contentResolver.update(uri, done, null, null)
         } catch (e: Exception) {
             context.contentResolver.delete(uri, null, null)
             throw e
+        }
+    }
+
+    /**
+     * 向 MediaStore 插入一条 pending 文件。
+     *
+     * 部分定制 ROM 在当前目录已有同名记录时会让 `insert` 直接返回 null，所以先按
+     * RELATIVE_PATH 查重，插入仍失败时再用 `name(1).ext` 形式重试。
+     */
+    private fun insertMediaStoreEntry(
+        context: Context,
+        collection: Uri,
+        relativePath: String,
+        mime: String,
+        name: String,
+    ): Uri {
+        val resolver = context.contentResolver
+        val existingNames = runCatching {
+            resolver.query(
+                collection,
+                arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                "${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
+                arrayOf(relativePath),
+                null,
+            )?.use { cursor ->
+                buildSet {
+                    while (cursor.moveToNext()) {
+                        cursor.getString(0)?.let(::add)
+                    }
+                }
+            }.orEmpty()
+        }.getOrDefault(emptySet())
+
+        var candidate = if (name in existingNames) {
+            var index = 1
+            while (true) {
+                val numbered = numberedFileName(name, index)
+                if (numbered !in existingNames) break
+                index++
+            }
+            numberedFileName(name, index)
+        } else {
+            name
+        }
+
+        var index = 1
+        while (true) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, candidate)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(collection, values)
+            if (uri != null) return uri
+            if (index > MAX_INSERT_RETRIES) {
+                throw IOException("MediaStore insert failed: $relativePath$candidate")
+            }
+            candidate = numberedFileName(name, index)
+            index++
         }
     }
 
@@ -402,11 +479,11 @@ object MediaSaver {
         else -> ".bin"
     }
 
-    private fun uniqueLegacyName(dir: File, name: String, isVideo: Boolean, mime: String): String {
+    private fun uniqueLegacyName(dir: File, name: String, mime: String): String {
         if (!File(dir, name).exists()) return name
         val dot = name.lastIndexOf('.')
         val stem = if (dot > 0) name.substring(0, dot) else name
-        val ext = if (dot > 0) name.substring(dot) else if (isVideo) ".mp4" else extensionForMime(mime)
+        val ext = if (dot > 0) name.substring(dot) else galleryExtensionForMime(mime)
         var index = 1
         var candidate = "$stem($index)$ext"
         while (File(dir, candidate).exists()) {
@@ -416,29 +493,24 @@ object MediaSaver {
         return candidate
     }
 
-    private fun buildName(url: String, fileName: String?, isVideo: Boolean, mime: String): String {
-        val raw = fileName
-            ?.takeIf { it.isNotBlank() }
-            ?: url.substringAfterLast('/').substringBefore('?').ifBlank { null }
-            ?: if (isVideo) "video_${System.currentTimeMillis()}.mp4" else "image_${System.currentTimeMillis()}.jpg"
-        val cleaned = raw
-            .take(120)
-            .map { if (it.isLetterOrDigit() || it == '.' || it == '-' || it == '_') it else '_' }
-            .joinToString("")
-            .trim('_')
-        return when {
-            cleaned.contains('.') -> cleaned
-            isVideo -> "$cleaned.mp4"
-            else -> "$cleaned${extensionForMime(mime)}"
+    /**
+     * 只把缓存读取过程中的 IOException 标成 [CacheReadException]；
+     * 写入相册时的异常保持原样。这样上层才知道什么时候该回退网络。
+     */
+    private fun InputStream.asCacheSource(): InputStream = object : FilterInputStream(this) {
+        override fun read(): Int = try {
+            super.read()
+        } catch (e: IOException) {
+            throw CacheReadException(e)
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int = try {
+            super.read(b, off, len)
+        } catch (e: IOException) {
+            throw CacheReadException(e)
         }
     }
 
-    private fun extensionForMime(mime: String): String = when (mime) {
-        "image/png" -> ".png"
-        "image/gif" -> ".gif"
-        "image/webp" -> ".webp"
-        "image/heic" -> ".heic"
-        "image/heif" -> ".heif"
-        else -> ".jpg"
-    }
+    private class CacheReadException(cause: IOException) :
+        IOException(cause.message ?: "读取缓存失败", cause)
 }
