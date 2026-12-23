@@ -211,6 +211,7 @@ private enum class SettingsPage(val titleRes: Int) {
     GENERAL(R.string.settings_general),
     SAVED_MESSAGES(R.string.settings_saved_messages),
     CACHE(R.string.settings_cache),
+    CACHE_FILES(R.string.settings_cache_files_title),
     LANGUAGE(R.string.settings_language),
     APPEARANCE(R.string.settings_appearance),
     STICKERS(R.string.settings_emoji_stickers),
@@ -261,6 +262,7 @@ private fun SettingsScreen(
             SettingsPage.DEVELOPER -> navigate(SettingsPage.HOME)
             SettingsPage.CACHE,
             SettingsPage.LANGUAGE -> navigate(SettingsPage.GENERAL)
+            SettingsPage.CACHE_FILES -> navigate(SettingsPage.CACHE)
             SettingsPage.STICKER_PACK -> {
                 selectedPackId = null
                 navigate(SettingsPage.STICKERS)
@@ -353,6 +355,11 @@ private fun SettingsScreen(
         SettingsPage.CACHE -> CacheScreen(
             viewModel = viewModel,
             onBack = { navigate(SettingsPage.GENERAL) },
+            onOpenFiles = { navigate(SettingsPage.CACHE_FILES) },
+        )
+        SettingsPage.CACHE_FILES -> CacheFilesScreen(
+            viewModel = viewModel,
+            onBack = { navigate(SettingsPage.CACHE) },
         )
         SettingsPage.LANGUAGE -> LanguageScreen(
             currentCode = settings.language,

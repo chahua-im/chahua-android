@@ -6,6 +6,7 @@ object CacheLimits {
     const val MAX_MB = 10_240
     const val DEFAULT_CHAT_IMAGE_MB = 256
     const val DEFAULT_VIDEO_MB = 512
+    const val DEFAULT_VOICE_MB = 100
 
     private const val BYTES_PER_MB = 1024L * 1024L
 

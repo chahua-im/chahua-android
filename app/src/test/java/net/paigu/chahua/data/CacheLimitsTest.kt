@@ -10,6 +10,7 @@ class CacheLimitsTest {
     fun `defaults match the existing video limit and a reasonable image limit`() {
         assertEquals(512, CacheLimits.DEFAULT_VIDEO_MB)
         assertEquals(256, CacheLimits.DEFAULT_CHAT_IMAGE_MB)
+        assertEquals(100, CacheLimits.DEFAULT_VOICE_MB)
         assertEquals(
             512L * 1024 * 1024,
             CacheLimits.bytesFromMb(CacheLimits.DEFAULT_VIDEO_MB),

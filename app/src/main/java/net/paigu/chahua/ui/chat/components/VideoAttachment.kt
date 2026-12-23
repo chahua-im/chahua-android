@@ -120,7 +120,9 @@ internal fun VideoAttachmentBubble(
             .clip(RoundedCornerShape(12.dp))
             .background(Color.Black.copy(alpha = 0.35f))
             .combinedClickable(
-                onClick = { VideoCache.preCache(url, attachment.size) },
+                onClick = {
+                    VideoCache.preCache(url, attachment.size, attachment.fileName)
+                },
                 onLongClick = onLongClick,
             ),
     ) {
@@ -167,7 +169,9 @@ internal fun VideoAttachmentBubble(
         VideoCacheBadge(
             state = cacheState,
             sizeBytes = attachment.size,
-            onDownload = { VideoCache.preCache(url, attachment.size) },
+            onDownload = {
+                VideoCache.preCache(url, attachment.size, attachment.fileName)
+            },
             onLongClick = onLongClick,
             modifier = Modifier
                 .align(Alignment.TopEnd)

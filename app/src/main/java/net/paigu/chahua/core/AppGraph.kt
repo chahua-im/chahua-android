@@ -5,9 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.content.ContextCompat
+import coil3.EventListener
 import coil3.ImageLoader
 import coil3.disk.DiskCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
 import coil3.request.crossfade
 import coil3.svg.SvgDecoder
 import coil3.util.DebugLogger
@@ -22,10 +25,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import net.paigu.chahua.data.ApiClient
 import net.paigu.chahua.data.CacheLimits
+import net.paigu.chahua.data.CacheCatalog
 import net.paigu.chahua.data.ChatApi
 import net.paigu.chahua.data.ChatEngine
 import net.paigu.chahua.data.ChatStore
 import net.paigu.chahua.data.ErrorLoggingInterceptor
+import net.paigu.chahua.data.DownloadManager
 import net.paigu.chahua.data.SessionManager
 import net.paigu.chahua.data.SettingsManager
 import net.paigu.chahua.data.shouldAutoPrecacheStickers
@@ -33,7 +38,9 @@ import net.paigu.chahua.data.StickerPrecache
 import net.paigu.chahua.data.SyncManager
 import net.paigu.chahua.data.UserAgentInterceptor
 import net.paigu.chahua.data.VideoCache
+import net.paigu.chahua.data.VoiceCache
 import net.paigu.chahua.service.ChatMessagingService
+import net.paigu.chahua.ui.media.MediaSaver
 import net.paigu.chahua.R
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -94,10 +101,14 @@ object AppGraph {
 
     fun init(application: Application) {
         app = application
+        CacheCatalog.init(application)
         session = SessionManager(application)
         settings = SettingsManager(application)
         apiClient = ApiClient(session, application)
         api = ChatApi(apiClient, session)
+        DownloadManager.init(application) { url, fileName, mime, onProgress ->
+            MediaSaver.downloadFile(application, url, fileName, mime, onProgress)
+        }
         store = ChatStore()
         engine = ChatEngine(apiClient, api, store) { settings.snapshot().showLatency }
         store.currentUid = { session.snapshot().me?.uid ?: -1 }
@@ -112,12 +123,14 @@ object AppGraph {
                 CHAT_IMAGE_CACHE_DIR,
                 CacheLimits.bytesFromMb(initialSettings.chatImageCacheLimitMb),
             ),
+            ImageCacheGroup.GENERAL,
         )
         _chatImageLoader.value = imageLoader
         stableImageLoader = buildImageLoader(
             application,
             session,
             buildDiskCache(application, STABLE_IMAGE_CACHE_DIR, Long.MAX_VALUE),
+            ImageCacheGroup.STABLE,
         )
         stickerPrecache = StickerPrecache(application, api, session, stableImageLoader)
         // 视频缓存：预缓存与播放共用；只有服务端同源地址才带鉴权头。
@@ -126,6 +139,12 @@ object AppGraph {
             userAgent = application.getString(R.string.x_user_agent),
             headersFor = session::authHeadersFor,
             maxCacheBytes = CacheLimits.bytesFromMb(initialSettings.videoCacheLimitMb),
+        )
+        VoiceCache.init(
+            context = application,
+            client = apiClient.okHttpClient,
+            headersFor = session::authHeadersFor,
+            maxCacheBytes = CacheLimits.bytesFromMb(initialSettings.voiceCacheLimitMb),
         )
     }
 
@@ -170,6 +189,7 @@ object AppGraph {
             app,
             session,
             diskCache,
+            ImageCacheGroup.GENERAL,
         )
         _chatImageLoader.value = imageLoader
         triggerDiskCacheTrim(diskCache)
@@ -178,6 +198,11 @@ object AppGraph {
     /** 视频缓存上限变更后调用，保留已有缓存数据并按新上限重新打开 SimpleCache。 */
     fun applyVideoCacheLimit() {
         VideoCache.setMaxCacheBytes(CacheLimits.bytesFromMb(settings.snapshot().videoCacheLimitMb))
+    }
+
+    /** 语音缓存上限变更后调用，按新上限做 LRU 裁剪。 */
+    fun applyVoiceCacheLimit() {
+        VoiceCache.setMaxCacheBytes(CacheLimits.bytesFromMb(settings.snapshot().voiceCacheLimitMb))
     }
 
     fun stopMessaging(context: Context) {
@@ -217,6 +242,7 @@ object AppGraph {
         context: Context,
         session: SessionManager,
         diskCache: DiskCache,
+        cacheGroup: ImageCacheGroup,
     ): ImageLoader {
         val authInterceptor = Interceptor { chain ->
             val request = chain.request()
@@ -233,6 +259,14 @@ object AppGraph {
             .build()
         return ImageLoader.Builder(context)
             .diskCache(diskCache)
+            .eventListener(object : EventListener() {
+                override fun onSuccess(request: ImageRequest, result: SuccessResult) {
+                    val url = request.data as? String ?: return
+                    if (url.startsWith("http://") || url.startsWith("https://")) {
+                        CacheCatalog.recordImage(url, stable = cacheGroup == ImageCacheGroup.STABLE)
+                    }
+                }
+            })
             .components {
                 add(OkHttpNetworkFetcherFactory(client))
                 add(GifDecoder.Factory())

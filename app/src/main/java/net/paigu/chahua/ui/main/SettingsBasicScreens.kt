@@ -537,6 +537,7 @@ internal fun LanguageScreen(
 internal fun CacheScreen(
     viewModel: SettingsViewModel,
     onBack: () -> Unit,
+    onOpenFiles: () -> Unit,
 ) {
     val cacheState by viewModel.cacheState.collectAsState()
     val settings by viewModel.settingsState.collectAsState(initial = AppGraph.settings.snapshot())
@@ -612,12 +613,18 @@ internal fun CacheScreen(
                 )
                 HorizontalDivider()
                 CacheDetailRow(
+                    label = stringResource(R.string.settings_cache_voice),
+                    bytes = cacheState.voiceBytes,
+                )
+                HorizontalDivider()
+                CacheDetailRow(
                     label = stringResource(R.string.settings_cache_other),
                     bytes = (
                         cacheState.totalBytes -
                             cacheState.chatImageBytes -
                             cacheState.stableImageBytes -
-                            cacheState.videoBytes
+                            cacheState.videoBytes -
+                            cacheState.voiceBytes
                         ).coerceAtLeast(0L),
                 )
             }
@@ -649,7 +656,21 @@ internal fun CacheScreen(
                         limitMb = settings.videoCacheLimitMb,
                         onClick = { limitTarget = CacheLimitTarget.VIDEO },
                     )
+                    HorizontalDivider()
+                    CacheLimitRow(
+                        label = stringResource(R.string.settings_cache_limit_voice),
+                        currentBytes = cacheState.voiceBytes,
+                        limitMb = settings.voiceCacheLimitMb,
+                        onClick = { limitTarget = CacheLimitTarget.VOICE },
+                    )
                 }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = onOpenFiles,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(R.string.settings_cache_files_open))
             }
             Spacer(modifier = Modifier.height(24.dp))
             Button(
@@ -698,12 +719,14 @@ internal fun CacheScreen(
             currentLimitMb = when (target) {
                 CacheLimitTarget.CHAT_IMAGES -> settings.chatImageCacheLimitMb
                 CacheLimitTarget.VIDEO -> settings.videoCacheLimitMb
+                CacheLimitTarget.VOICE -> settings.voiceCacheLimitMb
             },
             onDismiss = { limitTarget = null },
             onConfirm = { limitMb ->
                 when (target) {
                     CacheLimitTarget.CHAT_IMAGES -> viewModel.setChatImageCacheLimitMb(limitMb)
                     CacheLimitTarget.VIDEO -> viewModel.setVideoCacheLimitMb(limitMb)
+                    CacheLimitTarget.VOICE -> viewModel.setVoiceCacheLimitMb(limitMb)
                 }
                 limitTarget = null
             },
@@ -711,7 +734,7 @@ internal fun CacheScreen(
     }
 }
 
-private enum class CacheLimitTarget { CHAT_IMAGES, VIDEO }
+private enum class CacheLimitTarget { CHAT_IMAGES, VIDEO, VOICE }
 
 @Composable
 private fun CacheLimitRow(
@@ -768,6 +791,7 @@ private fun CacheLimitDialog(
                     when (target) {
                         CacheLimitTarget.CHAT_IMAGES -> R.string.settings_cache_limit_chat_images
                         CacheLimitTarget.VIDEO -> R.string.settings_cache_limit_video
+                        CacheLimitTarget.VOICE -> R.string.settings_cache_limit_voice
                     },
                 ),
             )

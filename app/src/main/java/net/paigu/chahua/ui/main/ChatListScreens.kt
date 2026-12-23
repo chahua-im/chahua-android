@@ -6,6 +6,12 @@ import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -34,6 +40,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.Badge
 import androidx.compose.material3.AlertDialog
@@ -64,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -80,6 +88,7 @@ import androidx.fragment.app.viewModels
 import androidx.window.embedding.SplitController
 import net.paigu.chahua.R
 import net.paigu.chahua.core.AppGraph
+import net.paigu.chahua.data.DownloadManager
 import net.paigu.chahua.data.models.ChatDto
 import net.paigu.chahua.data.models.FriendRequestHistoryEntryDto
 import net.paigu.chahua.data.models.FriendResponse
@@ -91,6 +100,7 @@ import net.paigu.chahua.data.models.isDm
 import net.paigu.chahua.ui.chat.ChatActivity
 import net.paigu.chahua.ui.chat.ChatScreen
 import net.paigu.chahua.ui.chat.ChatViewModel
+import net.paigu.chahua.ui.download.DownloadsActivity
 import net.paigu.chahua.ui.common.EmptyState
 import net.paigu.chahua.ui.common.UserAvatar
 import net.paigu.chahua.ui.common.UserProfileDialog
@@ -164,6 +174,17 @@ fun ChatListScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val errorText = error
     val latencyMs by viewModel.latencyMs.collectAsState()
+    val downloadTasks by DownloadManager.tasks.collectAsState()
+    val hasDownloadActivity = downloadTasks.any { it.isActive }
+    val downloadRotation by rememberInfiniteTransition(label = "downloadActivity").animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1_200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "downloadRotation",
+    )
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -247,6 +268,19 @@ fun ChatListScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(end = 4.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            context.startActivity(DownloadsActivity.createIntent(context))
+                        },
+                    ) {
+                        Icon(
+                            Icons.Filled.Download,
+                            contentDescription = stringResource(R.string.downloads_title),
+                            modifier = Modifier.rotate(
+                                if (hasDownloadActivity) downloadRotation else 0f,
+                            ),
                         )
                     }
                     IconButton(

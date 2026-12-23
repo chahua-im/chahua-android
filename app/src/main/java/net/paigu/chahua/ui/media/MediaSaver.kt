@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.MediaStore
 import coil3.disk.DiskCache
 import kotlinx.coroutines.CoroutineScope
@@ -19,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.paigu.chahua.core.AppGraph
 import net.paigu.chahua.data.AppLog
+import net.paigu.chahua.data.DownloadManager
 import net.paigu.chahua.data.VideoCache
 import okhttp3.Request
 import java.io.File
@@ -94,19 +96,12 @@ object MediaSaver {
 
     /** 后台保存普通文件到系统“下载”目录；同样不随界面销毁而取消。 */
     fun saveFileInBackground(
-        context: Context,
         url: String,
         fileName: String?,
         mime: String,
         onResult: (Result<String>) -> Unit,
     ) {
-        val appContext = context.applicationContext
-        scope.launch {
-            _saving.update { it + url }
-            val result = runCatching { downloadFile(appContext, url, fileName, mime) }
-            _saving.update { it - url }
-            withContext(Dispatchers.Main) { onResult(result) }
-        }
+        DownloadManager.startFileDownload(url, fileName, mime, onResult)
     }
 
     /**
@@ -161,6 +156,7 @@ object MediaSaver {
         url: String,
         fileName: String?,
         mime: String,
+        onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
     ): String = withContext(Dispatchers.IO) {
         val resolvedMime = downloadMimeType(mime, fileName, url)
         val name = buildDownloadName(url, fileName, resolvedMime)
@@ -168,10 +164,16 @@ object MediaSaver {
         response.use { r ->
             if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
             val body = r.body ?: throw IOException("Empty response body")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                writeFileToDownloads(context, body.byteStream(), resolvedMime, name)
+            val totalBytes = body.contentLength().coerceAtLeast(0L)
+            val input = if (onProgress != null) {
+                ProgressInputStream(body.byteStream(), totalBytes, onProgress)
             } else {
-                writeFileToLegacyDownloads(context, body.byteStream(), resolvedMime, name)
+                body.byteStream()
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                writeFileToDownloads(context, input, resolvedMime, name)
+            } else {
+                writeFileToLegacyDownloads(context, input, resolvedMime, name)
             }
         }
         name
@@ -525,4 +527,35 @@ object MediaSaver {
 
     private class CacheReadException(cause: IOException) :
         IOException(cause.message ?: "读取缓存失败", cause)
+
+    /** 只用于统计已读取字节；进度回调异常（如取消）会原样向上抛出。 */
+    private class ProgressInputStream(
+        source: InputStream,
+        private val totalBytes: Long,
+        private val onProgress: (Long, Long) -> Unit,
+    ) : FilterInputStream(source) {
+        private var bytesRead = 0L
+        private var lastReportAt = 0L
+
+        override fun read(): Int {
+            val value = super.read()
+            if (value >= 0) report(1L)
+            return value
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val count = super.read(b, off, len)
+            if (count > 0) report(count.toLong())
+            return count
+        }
+
+        private fun report(count: Long) {
+            bytesRead += count
+            val now = SystemClock.elapsedRealtime()
+            if (lastReportAt == 0L || now - lastReportAt >= 100L || bytesRead == totalBytes) {
+                lastReportAt = now
+                onProgress(bytesRead, totalBytes)
+            }
+        }
+    }
 }

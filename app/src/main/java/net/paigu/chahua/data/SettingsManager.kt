@@ -104,6 +104,8 @@ data class AppSettings(
     val chatImageCacheLimitMb: Int = CacheLimits.DEFAULT_CHAT_IMAGE_MB,
     /** 视频缓存上限（MB）。 */
     val videoCacheLimitMb: Int = CacheLimits.DEFAULT_VIDEO_MB,
+    /** 语音消息缓存上限（MB）。 */
+    val voiceCacheLimitMb: Int = CacheLimits.DEFAULT_VOICE_MB,
     val developerEnabled: Boolean = false,
     val showUidInChat: Boolean = false,
     val showLatency: Boolean = false,
@@ -147,6 +149,7 @@ class SettingsManager(context: Context) {
         val STICKER_PRECACHE_ON_METERED = booleanPreferencesKey("sticker_precache_on_metered")
         val CHAT_IMAGE_CACHE_LIMIT_MB = intPreferencesKey("chat_image_cache_limit_mb")
         val VIDEO_CACHE_LIMIT_MB = intPreferencesKey("video_cache_limit_mb")
+        val VOICE_CACHE_LIMIT_MB = intPreferencesKey("voice_cache_limit_mb")
         val DEVELOPER_ENABLED = booleanPreferencesKey("developer_enabled")
         val SHOW_UID_IN_CHAT = booleanPreferencesKey("show_uid_in_chat")
         val SHOW_LATENCY = booleanPreferencesKey("show_latency")
@@ -192,6 +195,9 @@ class SettingsManager(context: Context) {
             ),
             videoCacheLimitMb = CacheLimits.normalizeMb(
                 p[Keys.VIDEO_CACHE_LIMIT_MB] ?: CacheLimits.DEFAULT_VIDEO_MB,
+            ),
+            voiceCacheLimitMb = CacheLimits.normalizeMb(
+                p[Keys.VOICE_CACHE_LIMIT_MB] ?: CacheLimits.DEFAULT_VOICE_MB,
             ),
             developerEnabled = p[Keys.DEVELOPER_ENABLED] ?: false,
             showUidInChat = p[Keys.SHOW_UID_IN_CHAT] ?: false,
@@ -353,6 +359,12 @@ class SettingsManager(context: Context) {
         val normalized = CacheLimits.normalizeMb(limitMb)
         prefs.edit { it[Keys.VIDEO_CACHE_LIMIT_MB] = normalized }
         snapshot = snapshot.copy(videoCacheLimitMb = normalized)
+    }
+
+    suspend fun setVoiceCacheLimitMb(limitMb: Int) {
+        val normalized = CacheLimits.normalizeMb(limitMb)
+        prefs.edit { it[Keys.VOICE_CACHE_LIMIT_MB] = normalized }
+        snapshot = snapshot.copy(voiceCacheLimitMb = normalized)
     }
 
     suspend fun setDeveloperEnabled(enabled: Boolean) {

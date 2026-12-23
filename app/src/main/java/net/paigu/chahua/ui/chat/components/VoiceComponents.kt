@@ -1,6 +1,7 @@
 package net.paigu.chahua.ui.chat.components
 
 import android.media.MediaRecorder
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +42,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import net.paigu.chahua.R
+import net.paigu.chahua.data.VoiceCache
 
 internal enum class VoicePhase {
     RECORDING,
@@ -154,7 +156,10 @@ internal fun VoiceMessageBubble(url: String?) {
                 if (player.isPlaying) {
                     player.pause()
                 } else {
-                    player.setMediaItem(MediaItem.fromUri(url))
+                    val cached = VoiceCache.localFile(url)
+                    val mediaUri = cached?.let { Uri.fromFile(it) } ?: Uri.parse(url)
+                    if (cached != null) VoiceCache.touch(url)
+                    player.setMediaItem(MediaItem.fromUri(mediaUri))
                     player.prepare()
                     player.play()
                 }
