@@ -165,12 +165,14 @@ object AppGraph {
         val previous = imageLoader
         previous.memoryCache?.clear()
         previous.diskCache?.shutdown()
+        val diskCache = buildDiskCache(app, CHAT_IMAGE_CACHE_DIR, newLimitBytes)
         imageLoader = buildImageLoader(
             app,
             session,
-            buildDiskCache(app, CHAT_IMAGE_CACHE_DIR, newLimitBytes),
+            diskCache,
         )
         _chatImageLoader.value = imageLoader
+        triggerDiskCacheTrim(diskCache)
     }
 
     /** 视频缓存上限变更后调用，保留已有缓存数据并按新上限重新打开 SimpleCache。 */
@@ -196,6 +198,20 @@ object AppGraph {
         .directory(File(context.cacheDir, dirName).toOkioPath())
         .maxSizeBytes(maxSizeBytes)
         .build()
+
+    /**
+     * Coil 只在写入提交后的后台清理里按 maxSize 收缩。调低上限并重建缓存后，
+     * 写一个临时条目触发清理，让已有缓存不必等到下一次正常图片写入才被裁剪。
+     */
+    private fun triggerDiskCacheTrim(diskCache: DiskCache) {
+        val key = "__cache_limit_trim_${System.nanoTime()}"
+        runCatching {
+            val editor = diskCache.openEditor(key) ?: return
+            editor.data.toFile().writeBytes(ByteArray(1))
+            editor.commit()
+            diskCache.remove(key)
+        }
+    }
 
     private fun buildImageLoader(
         context: Context,
