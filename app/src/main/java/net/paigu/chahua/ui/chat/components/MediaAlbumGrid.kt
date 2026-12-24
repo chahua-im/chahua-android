@@ -157,6 +157,3 @@ private fun AlbumCell(
         }
     }
 }
-
-/** 相册最多展示的格子数：超出部分用「+N」表示。 */
-private const val MAX_ALBUM_CELLS = 9
