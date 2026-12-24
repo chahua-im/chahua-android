@@ -444,11 +444,15 @@ internal fun MessageBubble(
                     if (visualAttachments.size >= 2) {
                         MediaAlbumGrid(
                             attachments = visualAttachments,
-                            onClick = { attachment ->
-                                val index = mediaAttachments
-                                    .indexOfFirst { it.id == attachment.id }
-                                    .coerceAtLeast(0)
-                                onOpenMedia(mediaViewerItems(), index)
+                            onClick = { index, _ ->
+                                if (selectionMode) {
+                                    onToggleSelect()
+                                } else {
+                                    onOpenMedia(mediaViewerItems(), index)
+                                }
+                            },
+                            onLongClick = {
+                                if (selectionMode) onExtendSelection() else menuExpanded = true
                             },
                         )
                     }

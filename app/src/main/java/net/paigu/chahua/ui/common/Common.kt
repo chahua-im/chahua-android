@@ -14,10 +14,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -30,6 +32,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /** 带鉴权头的网络图片（私有 S3 资源需要附加认证头）。 */
 @Composable
@@ -39,6 +42,8 @@ fun AuthAsyncImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
     cacheGroup: ImageCacheGroup = ImageCacheGroup.GENERAL,
+    /** 图片成功解码后的原始像素尺寸；相册缺宽高时用它兜底排版。 */
+    onSize: ((IntSize) -> Unit)? = null,
 ) {
     val generalLoader = AppGraph.chatImageLoader.collectAsState().value
     if (url.isNullOrBlank()) return
@@ -52,6 +57,19 @@ fun AuthAsyncImage(
         modifier = modifier,
         contentScale = contentScale,
         imageLoader = loader,
+        onSuccess = onSize?.let { callback ->
+            { state ->
+                val size = state.painter.intrinsicSize
+                if (size.isSpecified && size.width > 0f && size.height > 0f) {
+                    callback(
+                        IntSize(
+                            width = size.width.roundToInt(),
+                            height = size.height.roundToInt(),
+                        ),
+                    )
+                }
+            }
+        },
     )
 }
 
