@@ -215,6 +215,33 @@ internal fun MessageBubble(
         }
     }
     val canCopyLink = !isDm && message.messageType != "invite"
+    // 打开查看器时把这条消息的全部图片/视频一起带上：
+    // 一是可以在图片/视频之间左右滑动，二是保存时能「全部保存」。
+    val mediaAttachments = message.attachments.filter {
+        it.kind.startsWith("image") || it.kind.startsWith("video")
+    }
+    // 两张以上图片/视频走相册；单张仍按原尺寸展示。
+    val visualAttachments = mediaAttachments
+    val hasMediaAlbum = visualAttachments.size >= 2
+    val hasLinkPreviews = message.messageType != "invite" &&
+        message.messageType != "forwarded" &&
+        message.messageType != "placeholder" &&
+        !message.metadata?.linkPreviews.isNullOrEmpty()
+    // 相册以外、需要在气泡内保留普通 10dp 文字内边距的内容。
+    val hasBubbleIntro = message.forwardedFrom != null ||
+        message.replyToMessage != null ||
+        message.messageType == "placeholder" ||
+        message.messageType == "invite" ||
+        message.messageType == "forwarded" ||
+        !message.message.isNullOrBlank() ||
+        hasLinkPreviews ||
+        message.sticker?.media?.url != null ||
+        message.messageType == "audio"
+    val hasBubbleFiles = hasMediaAlbum && message.attachments.any {
+        !it.kind.startsWith("image") &&
+            !it.kind.startsWith("video") &&
+            !it.kind.startsWith("audio")
+    }
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -242,7 +269,7 @@ internal fun MessageBubble(
         }
         Column(
             horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
-            modifier = Modifier.widthIn(max = 300.dp),
+            modifier = Modifier.widthIn(max = if (hasMediaAlbum) 380.dp else 300.dp),
         ) {
             if (!mine && showSenderName && message.sender.name != null) {
                 Text(
@@ -332,170 +359,184 @@ internal fun MessageBubble(
                                 if (selectionMode) onExtendSelection() else menuExpanded = true
                             },
                         )
-                        .padding(if (stickerOnly) 0.dp else 10.dp),
+                        .padding(
+                            when {
+                                hasMediaAlbum -> 3.dp
+                                stickerOnly -> 0.dp
+                                else -> 10.dp
+                            },
+                        ),
                 ) {
-                    // 转发来源：单条转发会保留「转发自 X」。
-                    message.forwardedFrom?.let { origin ->
-                        Text(
-                            text = stringResource(
-                                R.string.chat_forwarded_from,
-                                origin.sender.name ?: stringResource(R.string.chat_forward_unknown_user),
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(bottom = 2.dp),
-                        )
-                    }
-                    message.replyToMessage?.let { reply ->
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
-                            modifier = Modifier
-                                .padding(bottom = 6.dp)
-                                .clickable(onClick = onOpenReply),
+                    if (hasBubbleIntro) {
+                        Column(
+                            modifier = if (hasMediaAlbum) {
+                                Modifier.padding(7.dp)
+                            } else {
+                                Modifier
+                            },
                         ) {
-                            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                            // 转发来源：单条转发会保留「转发自 X」。
+                            message.forwardedFrom?.let { origin ->
                                 Text(
-                                    text = reply.sender?.name ?: stringResource(R.string.chat_reply_message),
+                                    text = stringResource(
+                                        R.string.chat_forwarded_from,
+                                        origin.sender.name ?: stringResource(R.string.chat_forward_unknown_user),
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = renderMentionsAsText(reply.message, reply.mentions).ifBlank { "…" },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(bottom = 2.dp),
                                 )
                             }
-                        }
-                    }
-                    when {
-                        message.messageType == "placeholder" -> PlaceholderText(message)
-                        message.messageType == "invite" -> InviteCard(
-                            code = message.message.orEmpty(),
-                            onClick = { onOpenInvite(message.message.orEmpty()) },
-                        )
+                            message.replyToMessage?.let { reply ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
+                                    modifier = Modifier
+                                        .padding(bottom = 6.dp)
+                                        .clickable(onClick = onOpenReply),
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                                        Text(
+                                            text = reply.sender?.name ?: stringResource(R.string.chat_reply_message),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = renderMentionsAsText(reply.message, reply.mentions).ifBlank { "…" },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                            when {
+                                message.messageType == "placeholder" -> PlaceholderText(message)
+                                message.messageType == "invite" -> InviteCard(
+                                    code = message.message.orEmpty(),
+                                    onClick = { onOpenInvite(message.message.orEmpty()) },
+                                )
 
-                        message.messageType == "forwarded" -> ForwardedCard(
-                            preview = message.forwardedPreview,
-                            onClick = onOpenForwardedRecords,
-                        )
+                                message.messageType == "forwarded" -> ForwardedCard(
+                                    preview = message.forwardedPreview,
+                                    onClick = onOpenForwardedRecords,
+                                )
 
-                        !message.message.isNullOrBlank() -> MessageBody(
-                            message = message,
-                            baseStyle = messageStyle,
-                            mine = mine,
-                            expanded = textExpanded,
-                            onToggleExpanded = onToggleTextExpanded,
-                        )
-                    }
-                    // 链接预览：邀请 / 聊天记录 / 占位消息不展示。
-                    if (message.messageType != "invite" &&
-                        message.messageType != "forwarded" &&
-                        message.messageType != "placeholder"
-                    ) {
-                        val previews = message.metadata?.linkPreviews.orEmpty()
-                        if (previews.isNotEmpty()) {
-                            LinkPreviewCards(
-                                previews = previews,
-                                mine = mine,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
+                                !message.message.isNullOrBlank() -> MessageBody(
+                                    message = message,
+                                    baseStyle = messageStyle,
+                                    mine = mine,
+                                    expanded = textExpanded,
+                                    onToggleExpanded = onToggleTextExpanded,
+                                )
+                            }
+                            // 链接预览：邀请 / 聊天记录 / 占位消息不展示。
+                            if (message.messageType != "invite" &&
+                                message.messageType != "forwarded" &&
+                                message.messageType != "placeholder"
+                            ) {
+                                val previews = message.metadata?.linkPreviews.orEmpty()
+                                if (previews.isNotEmpty()) {
+                                    LinkPreviewCards(
+                                        previews = previews,
+                                        mine = mine,
+                                        modifier = Modifier.padding(top = 4.dp),
+                                    )
+                                }
+                            }
+                            message.sticker?.media?.url?.let { stickerUrl ->
+                                AuthAsyncImage(
+                                    url = stickerUrl,
+                                    contentDescription = message.sticker?.emoji,
+                                    modifier = Modifier
+                                        .widthIn(max = 200.dp)
+                                        .heightIn(max = maxStickerHeight)
+                                        .combinedClickable(
+                                            onClick = { onOpenSticker(message.sticker?.id.orEmpty()) },
+                                            onLongClick = { menuExpanded = true },
+                                        ),
+                                    contentScale = ContentScale.Fit,
+                                    cacheGroup = ImageCacheGroup.STABLE,
+                                )
+                            }
+                            if (message.messageType == "audio") {
+                                val audioUrl = message.attachments
+                                    .firstOrNull { it.kind.startsWith("audio") }
+                                    ?.url
+                                VoiceMessageBubble(url = audioUrl)
+                            }
                         }
-                    }
-                    message.sticker?.media?.url?.let { stickerUrl ->
-                        AuthAsyncImage(
-                            url = stickerUrl,
-                            contentDescription = message.sticker?.emoji,
-                            modifier = Modifier
-                                .widthIn(max = 200.dp)
-                                .heightIn(max = maxStickerHeight)
-                                .combinedClickable(
-                                    onClick = { onOpenSticker(message.sticker?.id.orEmpty()) },
-                                    onLongClick = { menuExpanded = true },
-                                ),
-                            contentScale = ContentScale.Fit,
-                            cacheGroup = ImageCacheGroup.STABLE,
-                        )
-                    }
-                    if (message.messageType == "audio") {
-                        val audioUrl = message.attachments
-                            .firstOrNull { it.kind.startsWith("audio") }
-                            ?.url
-                        VoiceMessageBubble(url = audioUrl)
-                    }
-                    val imageAttachments = message.attachments.filter {
-                        it.kind.startsWith("image")
-                    }
-                    // 打开查看器时把这条消息的全部图片/视频一起带上：
-                    // 一是可以在图片/视频之间左右滑动，二是保存时能「全部保存」。
-                    val mediaAttachments = message.attachments.filter {
-                        it.kind.startsWith("image") || it.kind.startsWith("video")
                     }
                     fun mediaViewerItems() = mediaAttachments.map {
                         MediaViewerItem(it.url, it.kind, it.fileName, it.size)
                     }
-                    // 两张以上图片/视频走相册方格；单张仍按原尺寸展示。
-                    val visualAttachments = message.attachments.filter {
-                        it.kind.startsWith("image") || it.kind.startsWith("video")
-                    }
-                    if (visualAttachments.size >= 2) {
+                    if (hasMediaAlbum) {
                         MediaAlbumGrid(
                             attachments = visualAttachments,
-                            onClick = { attachment ->
-                                val index = mediaAttachments
-                                    .indexOfFirst { it.id == attachment.id }
-                                    .coerceAtLeast(0)
-                                onOpenMedia(mediaViewerItems(), index)
+                            onClick = { index, _ ->
+                                if (selectionMode) {
+                                    onToggleSelect()
+                                } else {
+                                    onOpenMedia(mediaViewerItems(), index)
+                                }
+                            },
+                            onLongClick = {
+                                if (selectionMode) onExtendSelection() else menuExpanded = true
                             },
                         )
                     }
-                    message.attachments.forEach { attachment ->
-                        when {
-                            visualAttachments.size >= 2 &&
-                                (attachment.kind.startsWith("image") ||
-                                    attachment.kind.startsWith("video")) -> Unit
-                            attachment.kind.startsWith("audio") -> Unit
-                            attachment.kind.startsWith("image") -> {
-                                AuthAsyncImage(
-                                    url = attachment.url,
-                                    contentDescription = attachment.fileName,
-                                    modifier = Modifier
-                                        .widthIn(max = 220.dp)
-                                        .height(160.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .combinedClickable(
-                                            onClick = {
+                    if (!hasMediaAlbum || hasBubbleFiles) {
+                        Column(
+                            modifier = if (hasMediaAlbum) Modifier.padding(7.dp) else Modifier,
+                        ) {
+                            message.attachments.forEach { attachment ->
+                                when {
+                                    hasMediaAlbum &&
+                                        (attachment.kind.startsWith("image") ||
+                                            attachment.kind.startsWith("video")) -> Unit
+                                    attachment.kind.startsWith("audio") -> Unit
+                                    attachment.kind.startsWith("image") -> {
+                                        AuthAsyncImage(
+                                            url = attachment.url,
+                                            contentDescription = attachment.fileName,
+                                            modifier = Modifier
+                                                .widthIn(max = 220.dp)
+                                                .height(160.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .combinedClickable(
+                                                    onClick = {
+                                                        val index = mediaAttachments
+                                                            .indexOfFirst { it.id == attachment.id }
+                                                            .coerceAtLeast(0)
+                                                        onOpenMedia(mediaViewerItems(), index)
+                                                    },
+                                                    onLongClick = { menuExpanded = true },
+                                                ),
+                                            contentScale = ContentScale.Crop,
+                                        )
+                                    }
+                                    attachment.kind.startsWith("video") -> {
+                                        VideoAttachmentBubble(
+                                            attachment = attachment,
+                                            onOpenViewer = {
                                                 val index = mediaAttachments
                                                     .indexOfFirst { it.id == attachment.id }
                                                     .coerceAtLeast(0)
                                                 onOpenMedia(mediaViewerItems(), index)
                                             },
                                             onLongClick = { menuExpanded = true },
-                                        ),
-                                    contentScale = ContentScale.Crop,
-                                )
-                            }
-                            attachment.kind.startsWith("video") -> {
-                                VideoAttachmentBubble(
-                                    attachment = attachment,
-                                    onOpenViewer = {
-                                        val index = mediaAttachments
-                                            .indexOfFirst { it.id == attachment.id }
-                                            .coerceAtLeast(0)
-                                        onOpenMedia(mediaViewerItems(), index)
-                                    },
-                                    onLongClick = { menuExpanded = true },
-                                )
-                            }
-                            else -> {
-                                FileAttachmentBubble(
-                                    attachment = attachment,
-                                    onDownloadFile = onDownloadFile,
-                                    onLongClick = { menuExpanded = true },
-                                )
+                                        )
+                                    }
+                                    else -> {
+                                        FileAttachmentBubble(
+                                            attachment = attachment,
+                                            onDownloadFile = onDownloadFile,
+                                            onLongClick = { menuExpanded = true },
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
