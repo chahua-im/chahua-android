@@ -153,6 +153,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** 本次进入会话拿到的表态快照边界；离开时回传给 ack 接口。 */
     private var reactionReadThrough: String? = null
 
+    /** 正在进行的表态 ack 标识（key|readThrough）；防重复请求。 */
+    private var reactionAckInFlight: String? = null
+
+    /** 已成功 ack 的会话/话题与时间边界；相同边界不重复提交。 */
+    private var reactionAckedChatId: String? = null
+    private var reactionAckedThreadId: String? = null
+    private var reactionAckedThrough: String? = null
+
+    /** 表态 ack 失败后的退避重试（1s→30s）。 */
+    private var reactionAckRetryJob: Job? = null
+    private var reactionAckAttempt: Int = 0
+
+    /** `store.conversationStates` 的观察任务（切换会话时取消）。 */
+    private var unreadStateJob: Job? = null
+
     /** 多选锚点：用于「选择到这里」扩选。 */
     private var selectionAnchor: String? = null
 
@@ -188,6 +203,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** 由界面在 ON_RESUME / ON_PAUSE 时调用。 */
     fun setVisible(visible: Boolean) {
         _visible.value = visible
+        if (!visible) {
+            // 进后台 / 被覆盖：只确认本次已拿到的表态快照边界，不吞掉之后新到的表态。
+            acknowledgeReactionsForSnapshot()
+        } else if (_chatId.value != null) {
+            // 回前台：补一次未读目标刷新，并重试上次未成功的表态 ack。
+            refreshUnreadTargets()
+            if (reactionReadThrough != null && !isReactionAcked() && reactionAckInFlight == null) {
+                acknowledgeReactionsForSnapshot()
+            }
+        }
     }
 
     fun init(
@@ -199,6 +224,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val key = "$chatId|${threadId.orEmpty()}"
         if (initialized && currentKey == key) return
+        // 同页面复用 ViewModel 切换会话前，先给旧会话补一次表态边界 ack。
+        if (initialized && _chatId.value != null) acknowledgeReactionsForSnapshot()
         currentKey = key
         initialized = true
         messageJob?.cancel()
@@ -217,6 +244,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _mentionJumpIds.value = emptyList()
         _reactionJumpIds.value = emptyList()
         reactionReadThrough = null
+        reactionAckInFlight = null
+        reactionAckedChatId = null
+        reactionAckedThreadId = null
+        reactionAckedThrough = null
+        reactionAckAttempt = 0
+        reactionAckRetryJob?.cancel()
+        reactionAckRetryJob = null
+        unreadStateJob?.cancel()
         // 切换会话时先释放上一个会话的在线状态订阅。
         AppGraph.presence.unwatch(presenceOwner)
         _pending.value = emptyList()
@@ -344,6 +379,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 if (sameChat && sameThread) refreshUnreadTargets()
             }
         }
+        // 服务端 `watchStates` 的绝对状态：计数归零时立刻收掉本地残留下的跳转目标/角标。
+        unreadStateJob = viewModelScope.launch {
+            store.conversationStates.collect { states ->
+                val state = states["$chatId:${threadId.orEmpty()}"] ?: return@collect
+                if (!state.accessible) return@collect
+                if (state.unreadMentions == 0L) _mentionJumpIds.value = emptyList()
+                if (state.unreadReactions == 0L) _reactionJumpIds.value = emptyList()
+                if (state.unreadMentions > 0L && _mentionJumpIds.value.isEmpty()) {
+                    refreshUnreadTargets()
+                }
+            }
+        }
     }
 
     // ---- 未读 @ / 表态跳转 ----
@@ -356,10 +403,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun loadUnreadTargets() {
         val chatId = _chatId.value ?: return
         val threadId = _threadId.value
+        val currentRead = currentLastReadMessageId(chatId, threadId)
         if (!_uiState.value.isDm) {
             runCatching { api.unreadMentions(chatId, threadId) }
                 .onSuccess { resp ->
                     _mentionJumpIds.value = resp.messageIds
+                        .filter { id ->
+                            val value = id.toLongOrNull()
+                            value != null && (currentRead == null || value > currentRead)
+                        }
                         .distinct()
                         .sortedByDescending { it.toLongOrNull() ?: 0L }
                 }
@@ -375,11 +427,34 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
     }
 
+    /** 当前会话/话题在 store 里已知的已读消息 ID（数字形式；未知返回 null）。 */
+    private fun currentLastReadMessageId(chatId: String, threadId: String?): Long? {
+        val raw = if (threadId.isNullOrBlank()) {
+            store.chats.value.firstOrNull { it.id == chatId }?.lastReadMessageId
+        } else {
+            store.threads.value
+                .firstOrNull { it.chatId == chatId && it.threadRootMessage?.id == threadId }
+                ?.lastReadMessageId
+        }
+        return raw?.toLongOrNull()
+    }
+
+    /** 已读游标推进后从本地 @ 候选里摘掉 `<= readThrough` 的提及（与 PWA dismissReadThrough 一致）。 */
+    private fun dismissMentionsReadThrough(readThrough: String?) {
+        val cutoff = readThrough?.toLongOrNull() ?: return
+        _mentionJumpIds.value = _mentionJumpIds.value.filter { id ->
+            val value = id.toLongOrNull() ?: return@filter false
+            value > cutoff
+        }
+    }
+
     /** 跳到下一条未读 @；跳完即从候选里移除（与 Web 端一致）。 */
     fun jumpToNextMention() {
         val target = _mentionJumpIds.value.lastOrNull() ?: return
         _mentionJumpIds.value = _mentionJumpIds.value - target
         jumpToMessage(target)
+        // 提及跟已读游标走：跳到目标即上报已读，服务端据此把该提及移出未读列表。
+        markRead(target)
     }
 
     /** 跳到下一条有未读表态的消息。 */
@@ -387,6 +462,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val target = _reactionJumpIds.value.lastOrNull() ?: return
         _reactionJumpIds.value = _reactionJumpIds.value - target
         jumpToMessage(target)
+        if (_reactionJumpIds.value.isEmpty()) {
+            // 本次快照里所有表态目标都看过了：用快照边界推进表态游标。
+            acknowledgeReactionsForSnapshot()
+        }
     }
 
     /** 重新拉取置顶消息列表。 */
@@ -1792,18 +1871,91 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         cacheLoadJob?.cancel()
+        unreadStateJob?.cancel()
+        reactionAckRetryJob?.cancel()
         AppGraph.conversationWatches.unwatchStateScopes(watchStatesOwner)
         AppGraph.presence.unwatch(presenceOwner)
-        // 离开会话时推进表态游标（PWA 同样在离开时 ack），失败保留游标下次重试。
-        val chatId = _chatId.value
-        if (chatId != null) {
-            val threadId = _threadId.value
-            AppGraph.scope.launch {
-                runCatching { api.acknowledgeReactions(chatId, readThrough = null, threadId = threadId) }
-            }
-        }
+        // 离开会话时推进表态游标：只确认本次快照边界内的表态，失败保留游标下次重试。
+        acknowledgeReactionsForSnapshot()
         _chatId.value?.let { AppGraph.messageSync.clearPriorityChat(it) }
         super.onCleared()
+    }
+
+    // ---- 表态已读（ack） ----
+
+    private fun isReactionAcked(): Boolean =
+        reactionAckedChatId == _chatId.value &&
+            reactionAckedThreadId == _threadId.value &&
+            reactionAckedThrough == reactionReadThrough &&
+            reactionReadThrough != null
+
+    /**
+     * 用当前表态快照边界发 `POST /chats/{id}/reactions/read`。
+     *
+     * - 只确认快照里的 `readThrough`，不吞掉之后新到的表态；
+     * - 同一作用域 + 同一边界不重复发；失败保留边界并按 1s→30s 退避重试；
+     * - 成功回执立刻写回本地表态未读（`ChatStore.applyReactionRead`），剩余 >0 时
+     *   重拉一次增量目标（`after = 上次边界`）。
+     */
+    fun acknowledgeReactionsForSnapshot() {
+        val chatId = _chatId.value ?: return
+        val threadId = _threadId.value
+        val readThrough = reactionReadThrough ?: return
+        if (isReactionAcked()) return
+        val scope = "${chatId}|${threadId.orEmpty()}"
+        val ackKey = "$scope|$readThrough"
+        if (reactionAckInFlight == ackKey) return
+        reactionAckInFlight = ackKey
+        // 用 AppGraph.scope 而非 viewModelScope：离开页面/清空 ViewModel 后仍要能发完。
+        AppGraph.scope.launch {
+            runCatching {
+                api.acknowledgeReactions(
+                    chatId,
+                    readThrough = readThrough,
+                    threadId = threadId,
+                )
+            }
+                .onSuccess { resp ->
+                    if (reactionAckInFlight == ackKey) reactionAckInFlight = null
+                    if (_chatId.value == chatId && _threadId.value == threadId) {
+                        reactionAckAttempt = 0
+                        reactionAckRetryJob?.cancel()
+                        reactionAckRetryJob = null
+                        reactionAckedChatId = chatId
+                        reactionAckedThreadId = threadId
+                        reactionAckedThrough = readThrough
+                    }
+                    store.applyReactionRead(chatId, threadId, resp.unreadReactions)
+                    if (_chatId.value == chatId && _threadId.value == threadId) {
+                        if (resp.unreadReactions == 0L) {
+                            _reactionJumpIds.value = emptyList()
+                        } else if (_visible.value) {
+                            // 服务端确认边界后还有更新的表态：只取边界之后的新增。
+                            refreshUnreadTargets()
+                        }
+                    }
+                }
+                .onFailure { error ->
+                    if (reactionAckInFlight == ackKey) reactionAckInFlight = null
+                    AppLog.w(
+                        "ReactionAck",
+                        "acknowledgeReactions failed for scope=$chatId thread=$threadId readThrough=$readThrough: ${error.message}",
+                    )
+                    scheduleReactionAckRetry()
+                }
+        }
+    }
+
+    private fun scheduleReactionAckRetry() {
+        if (reactionAckRetryJob?.isActive == true) return
+        val chatId = _chatId.value ?: return
+        val attempt = reactionAckAttempt.coerceAtMost(5)
+        reactionAckAttempt = attempt + 1
+        val delayMs = minOf(1_000L shl attempt, 30_000L)
+        reactionAckRetryJob = AppGraph.scope.launch {
+            delay(delayMs)
+            if (_chatId.value == chatId && _visible.value) acknowledgeReactionsForSnapshot()
+        }
     }
 
     private fun getString(id: Int, vararg args: Any?): String =
@@ -1815,8 +1967,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      */
     private fun markRead(lastMessageId: String) {
         val chatId = _chatId.value ?: return
+        // 已读游标只进不退：比最近一次已上报目标更旧/相同的目标不重复提交。
+        val lastRaw = lastMarkedReadId
+        val last = lastRaw?.toLongOrNull()
+        val targetValue = lastMessageId.toLongOrNull()
+        if (last != null && (targetValue == null || targetValue <= last)) return
         if (lastMessageId == lastMarkedReadId) return
-        lastMarkedReadId = lastMessageId
         pendingReadId = lastMessageId
         if (readJob?.isActive == true) return
         val threadId = _threadId.value
@@ -1824,22 +1980,64 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             while (true) {
                 val target = pendingReadId ?: break
                 pendingReadId = null
+                lastMarkedReadId = target
                 if (threadId.isNullOrBlank()) {
                     runCatching { api.markChatRead(chatId, target) }
                         .onSuccess {
-                            store.markChatRead(chatId, it.lastReadMessageId, it.unreadCount)
+                            // 去重记录保留“已提交的目标”，不回退到服务端游标：目标可能是
+                            // 被服务端跳过的隐藏系统消息，游标会停在它前面，回退会反复重发。
+                            keepReportedReadTarget(target)
+                            store.markChatRead(
+                                chatId,
+                                it.lastReadMessageId ?: target,
+                                it.unreadCount,
+                                unreadMentions = it.unreadMentions,
+                                unreadReactions = it.unreadReactions,
+                            )
+                            dismissMentionsReadThrough(it.lastReadMessageId ?: target)
                             cancelNotification(ChatMessagingService.chatNotificationId(chatId))
+                        }
+                        .onFailure { error ->
+                            // 失败回滚去重标记，下一次可见性/消息变化会重试。
+                            if (lastMarkedReadId == target) lastMarkedReadId = lastRaw
+                            AppLog.w(
+                                "MarkRead",
+                                "markChatRead failed chat=$chatId target=$target: ${error.message}",
+                            )
                         }
                 } else {
                     runCatching { api.markThreadRead(threadId, target) }
                         .onSuccess {
-                            store.markThreadRead(chatId, threadId, it.unreadCount)
+                            keepReportedReadTarget(target)
+                            store.markThreadRead(
+                                chatId,
+                                threadId,
+                                it.unreadCount,
+                                lastReadMessageId = it.lastReadMessageId ?: target,
+                                unreadMentions = it.unreadMentions,
+                                unreadReactions = it.unreadReactions,
+                            )
+                            dismissMentionsReadThrough(it.lastReadMessageId ?: target)
                             cancelNotification(ChatMessagingService.threadNotificationId(chatId, threadId))
+                        }
+                        .onFailure { error ->
+                            if (lastMarkedReadId == target) lastMarkedReadId = lastRaw
+                            AppLog.w(
+                                "MarkRead",
+                                "markThreadRead failed chat=$chatId thread=$threadId target=$target: ${error.message}",
+                            )
                         }
                 }
                 delay(200)
             }
         }
+    }
+
+    /** 已读上报成功后保持单调的去重目标（只进不退）。 */
+    private fun keepReportedReadTarget(target: String) {
+        val current = lastMarkedReadId?.toLongOrNull()
+        val reported = target.toLongOrNull()
+        if (current == null || (reported != null && reported >= current)) lastMarkedReadId = target
     }
 
     /** 已读后撤掉该会话/话题的系统通知，避免与应用内状态不一致。 */

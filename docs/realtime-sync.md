@@ -164,7 +164,9 @@ threadMembershipChanged` 均已进入上述处理路径。
 
 - 在线状态只在数据层落库，UI（标题状态行 / 群在线人数 / 列表绿点 / 资料页）已在阶段 2 接入，
   见 `docs/stage2-reading.md`。
-- 未读角标只做了数值（`unreadMentions` / `unreadReactions` 已入库），`@` / 心形角标在后续阶段。
+- 会话行已接入 `@` 提及、心形表态与数字未读三个角标（阶段 2 增补）；
+  `unreadMentions` / `unreadReactions` 随 `/chats`、`/threads` 与 `watchStates` 回写
+  `ChatDto` / `ThreadDto`，`ChatViewModel` 同步更新并在已读后收敛本地候选。
 - 置顶事件、通知设置、发言权限、好友事件只落类型化快照，UI 在阶段 3-4 接入。
 - 渠道列表（`GET /chats/difference`）尚未接入；会话元数据仍用 REST 列表刷新
   （连接建立、回前台、成员关系变化时合并刷新）。
