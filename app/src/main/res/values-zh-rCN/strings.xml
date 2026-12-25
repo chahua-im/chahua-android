@@ -220,6 +220,8 @@
     <string name="downloads_action_clear_history">清空历史</string>
     <string name="downloads_action_cancel">取消</string>
     <string name="downloads_action_retry">重试</string>
+    <string name="downloads_action_open">打开</string>
+    <string name="downloads_action_redownload">重新下载</string>
     <string name="downloads_kind_file">聊天文件</string>
     <string name="downloads_kind_video">视频</string>
     <string name="downloads_auto_cache">自动缓存</string>
@@ -227,6 +229,7 @@
     <string name="downloads_status_completed">已完成</string>
     <string name="downloads_status_failed">失败</string>
     <string name="downloads_status_canceled">已取消</string>
+    <string name="downloads_status_missing">本地文件不可用</string>
     <string name="downloads_progress_text">%1$d%% · %2$s / %3$s · %4$s</string>
     <string name="downloads_progress_unknown">%1$s · %2$s</string>
     <string name="settings_cache_clear">清除缓存</string>
@@ -505,8 +508,13 @@
     <string name="chat_image_too_large">图片超过 20MB，无法发送</string>
     <string name="chat_read_image_failed">无法读取所选图片</string>
     <string name="chat_file_download">下载</string>
+    <string name="chat_file_open">打开</string>
     <string name="chat_file_downloaded">文件已下载</string>
     <string name="chat_file_download_failed">下载失败：%1$s</string>
+    <string name="file_open_with">打开方式</string>
+    <string name="file_open_no_app">未找到可打开此文件的应用</string>
+    <string name="file_open_missing">本地文件已不存在或无法读取，再点一次可重新下载</string>
+    <string name="file_open_failed">无法打开文件：%1$s</string>
 
     <string name="group_info_title">群组信息</string>
     <string name="group_edit">编辑群组</string>

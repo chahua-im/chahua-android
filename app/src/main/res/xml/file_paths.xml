@@ -9,4 +9,8 @@
     <cache-path
         name="voice"
         path="voice/" />
+    <!-- Android 9 及以下普通聊天文件落在公共“下载/Chahua”；打开时只暴露这一目录。 -->
+    <external-path
+        name="downloads"
+        path="Download/Chahua/" />
 </paths>

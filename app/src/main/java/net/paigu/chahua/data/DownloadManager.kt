@@ -24,7 +24,7 @@ import net.paigu.chahua.R
 enum class DownloadKind { FILE, VIDEO_CACHE }
 
 @Serializable
-enum class DownloadStatus { RUNNING, COMPLETED, FAILED, CANCELED }
+enum class DownloadStatus { RUNNING, COMPLETED, FAILED, CANCELED, MISSING }
 
 @Serializable
 data class DownloadTask(
@@ -58,12 +58,37 @@ data class DownloadTask(
         }
 }
 
+/** 下载器实际写入磁盘后的结果；位置可能是 MediaStore content URI，也可能是旧系统的文件路径。 */
+data class DownloadedFile(
+    val displayName: String,
+    val mime: String,
+    val sizeBytes: Long = 0L,
+    val contentUri: String? = null,
+    val filePath: String? = null,
+)
+
+/**
+ * 已下载文件索引项。
+ *
+ * 这份索引独立于可见的下载历史：清空历史、裁剪旧任务后，聊天里仍能直接打开本地文件。
+ */
+@Serializable
+data class DownloadedFileRecord(
+    val url: String,
+    val displayName: String,
+    val mime: String = "application/octet-stream",
+    val sizeBytes: Long = 0L,
+    val contentUri: String? = null,
+    val filePath: String? = null,
+    val savedAt: Long = 0L,
+)
+
 private typealias FileDownloader = suspend (
     url: String,
     fileName: String?,
     mime: String,
     onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
-) -> String
+) -> DownloadedFile
 
 /**
  * 统一的下载任务状态源：聊天分享文件 + 视频缓存下载。
@@ -73,6 +98,7 @@ private typealias FileDownloader = suspend (
  */
 object DownloadManager {
     private const val HISTORY_FILE = "download_history.json"
+    private const val DOWNLOADED_FILES_FILE = "downloaded_files.json"
     private const val MAX_HISTORY = 100
     private const val PROGRESS_INTERVAL_MS = 200L
     private const val PERSIST_DELAY_MS = 400L
@@ -84,8 +110,11 @@ object DownloadManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
     private val ordered = LinkedHashMap<String, DownloadTask>()
+    private val downloadedFiles = LinkedHashMap<String, DownloadedFileRecord>()
     private val _tasks = MutableStateFlow<List<DownloadTask>>(emptyList())
     val tasks: StateFlow<List<DownloadTask>> = _tasks.asStateFlow()
+    private val _downloadedFiles = MutableStateFlow<Map<String, DownloadedFileRecord>>(emptyMap())
+    val completedFiles: StateFlow<Map<String, DownloadedFileRecord>> = _downloadedFiles.asStateFlow()
 
     private var appContext: Context? = null
     private var fileDownloader: FileDownloader? = null
@@ -111,6 +140,14 @@ object DownloadManager {
                 emptyList()
             }
         }.getOrDefault(emptyList())
+        val loadedFiles = runCatching {
+            val file = File(context.applicationContext.filesDir, DOWNLOADED_FILES_FILE)
+            if (file.exists()) {
+                json.decodeFromString<List<DownloadedFileRecord>>(file.readText())
+            } else {
+                emptyList()
+            }
+        }.getOrDefault(emptyList())
         val now = System.currentTimeMillis()
         val interrupted = context.getString(R.string.download_error_interrupted)
         synchronized(lock) {
@@ -127,6 +164,9 @@ object DownloadManager {
                     saved
                 }
                 ordered[task.id] = task
+            }
+            loadedFiles.forEach { record ->
+                if (record.url.isNotBlank()) downloadedFiles[record.url] = record
             }
             pruneHistoryLocked()
             publishLocked()
@@ -176,12 +216,15 @@ object DownloadManager {
             val canceled = canceledFiles.remove(id) == true
             when {
                 canceled -> finishCanceled(id)
-                result.isSuccess -> finishFileSuccess(id, result.getOrNull().orEmpty())
+                result.isSuccess -> finishFileSuccess(
+                    id,
+                    result.getOrThrow(),
+                )
                 else -> finishFailed(id, result.exceptionOrNull()?.message ?: "download failed")
             }
             if (!canceled) {
                 withContext(Dispatchers.Main.immediate) {
-                    onResult?.invoke(result)
+                    onResult?.invoke(result.map { it.displayName })
                 }
             }
         }
@@ -235,6 +278,51 @@ object DownloadManager {
             publishLocked()
         }
         schedulePersist()
+    }
+
+    /** 当前聊天文件任务（只按文件 URL 查找，不包含同 URL 的视频缓存任务）。 */
+    fun fileTask(url: String): DownloadTask? =
+        synchronized(lock) { ordered[fileId(url)] }
+
+    /** 已完成文件的本地位置；不受下载历史清空或裁剪影响。 */
+    fun completedFile(url: String): DownloadedFileRecord? =
+        synchronized(lock) { downloadedFiles[url] }
+
+    /** 旧版本只保存了文件名，按原下载结果唯一匹配后补记到这里。 */
+    fun rememberCompletedFile(record: DownloadedFileRecord) {
+        val changed = synchronized(lock) {
+            if (downloadedFiles.containsKey(record.url)) {
+                false
+            } else {
+                downloadedFiles[record.url] = record
+                publishLocked()
+                true
+            }
+        }
+        if (changed) schedulePersist()
+    }
+
+    /** 本地文件已不存在 / 无法读取：移除打开索引，并把对应任务标为需要重新下载。 */
+    fun markCompletedFileMissing(url: String, message: String) {
+        val now = System.currentTimeMillis()
+        val changed = synchronized(lock) {
+            val hadRecord = downloadedFiles.remove(url) != null
+            val id = fileId(url)
+            val task = ordered[id]
+            val changedTask = task != null && task.kind == DownloadKind.FILE && !task.isActive &&
+                task.status != DownloadStatus.MISSING
+            if (changedTask) {
+                ordered[id] = task!!.copy(
+                    status = DownloadStatus.MISSING,
+                    speedBytesPerSec = 0L,
+                    error = message,
+                    updatedAt = now,
+                )
+            }
+            if (hadRecord || changedTask) publishLocked()
+            hadRecord || changedTask
+        }
+        if (changed) schedulePersist()
     }
 
     // ---- 视频缓存下载（由 VideoCache 回调） ----
@@ -349,20 +437,34 @@ object DownloadManager {
         return speed
     }
 
-    private fun finishFileSuccess(id: String, savedName: String) {
+    private fun finishFileSuccess(id: String, saved: DownloadedFile) {
         synchronized(lock) {
             val task = ordered[id] ?: return
             if (task.status != DownloadStatus.RUNNING) return
-            val total = if (task.totalBytes > 0L) task.totalBytes else task.downloadedBytes
+            val now = System.currentTimeMillis()
+            val savedName = saved.displayName.ifBlank { task.name }
+            val total = saved.sizeBytes.takeIf { it > 0L }
+                ?: if (task.totalBytes > 0L) task.totalBytes else task.downloadedBytes
+            val mime = saved.mime.ifBlank { task.mime ?: "application/octet-stream" }
             ordered[id] = task.copy(
                 status = DownloadStatus.COMPLETED,
-                name = savedName.ifBlank { task.name },
-                destination = savedName.ifBlank { null },
+                name = savedName,
+                mime = mime,
+                destination = savedName,
                 totalBytes = total,
                 downloadedBytes = total,
                 speedBytesPerSec = 0L,
                 error = null,
-                updatedAt = System.currentTimeMillis(),
+                updatedAt = now,
+            )
+            downloadedFiles[task.url] = DownloadedFileRecord(
+                url = task.url,
+                displayName = savedName,
+                mime = mime,
+                sizeBytes = total,
+                contentUri = saved.contentUri,
+                filePath = saved.filePath,
+                savedAt = now,
             )
             pruneHistoryLocked()
             publishLocked()
@@ -446,6 +548,7 @@ object DownloadManager {
             compareByDescending<DownloadTask> { it.updatedAt }
                 .thenByDescending { it.createdAt },
         )
+        _downloadedFiles.value = LinkedHashMap(downloadedFiles)
     }
 
     private fun schedulePersist() {
@@ -459,16 +562,23 @@ object DownloadManager {
     }
 
     private fun persistNow() {
-        val snapshot = synchronized(lock) { ordered.values.filter { it.history } }
+        val (snapshot, fileSnapshot) = synchronized(lock) {
+            ordered.values.filter { it.history } to downloadedFiles.values.toList()
+        }
         val app = appContext ?: return
         runCatching {
-            val file = File(app.filesDir, HISTORY_FILE)
-            val temp = File(app.filesDir, "$HISTORY_FILE.tmp")
-            temp.writeText(json.encodeToString<List<DownloadTask>>(snapshot))
-            if (!temp.renameTo(file)) {
-                file.writeText(temp.readText())
-                temp.delete()
-            }
+            writeSnapshot(app, HISTORY_FILE, json.encodeToString(snapshot))
+            writeSnapshot(app, DOWNLOADED_FILES_FILE, json.encodeToString(fileSnapshot))
+        }
+    }
+
+    private fun writeSnapshot(app: Context, name: String, content: String) {
+        val file = File(app.filesDir, name)
+        val temp = File(app.filesDir, "$name.tmp")
+        temp.writeText(content)
+        if (!temp.renameTo(file)) {
+            file.writeText(temp.readText())
+            temp.delete()
         }
     }
 

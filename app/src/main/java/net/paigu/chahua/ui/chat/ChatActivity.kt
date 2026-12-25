@@ -219,7 +219,7 @@ import net.paigu.chahua.ui.invite.InviteRedeemActivity
 import net.paigu.chahua.ui.main.MainActivity
 import net.paigu.chahua.ui.media.MediaViewerActivity
 import net.paigu.chahua.ui.media.MediaViewerItem
-import net.paigu.chahua.ui.media.MediaSaver
+import net.paigu.chahua.ui.media.DownloadedFileActions
 import net.paigu.chahua.ui.theme.ChahuaTheme
 import net.paigu.chahua.data.ImageCompressor
 import net.paigu.chahua.ui.theme.LocalAppSettings
@@ -1686,11 +1686,12 @@ internal fun ChatScreen(
                                 },
                                 onOpenMedia = onOpenMedia,
                                 onDownloadFile = { url, fileName, kind ->
-                                    // 应用级作用域下载：退出聊天页/Activity 也不会中断。
-                                    MediaSaver.saveFileInBackground(
+                                    // 已下载的文件直接交给系统打开；下载仍由应用级作用域执行。
+                                    DownloadedFileActions.onChatFileClick(
+                                        context = context,
                                         url = url,
                                         fileName = fileName,
-                                        mime = kind,
+                                        kind = kind,
                                     ) { result ->
                                         result
                                             .onSuccess {

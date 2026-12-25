@@ -222,6 +222,8 @@
     <string name="downloads_action_clear_history">Clear history</string>
     <string name="downloads_action_cancel">Cancel</string>
     <string name="downloads_action_retry">Retry</string>
+    <string name="downloads_action_open">Open</string>
+    <string name="downloads_action_redownload">Download again</string>
     <string name="downloads_kind_file">Chat file</string>
     <string name="downloads_kind_video">Video</string>
     <string name="downloads_auto_cache">Auto cache</string>
@@ -229,6 +231,7 @@
     <string name="downloads_status_completed">Completed</string>
     <string name="downloads_status_failed">Failed</string>
     <string name="downloads_status_canceled">Canceled</string>
+    <string name="downloads_status_missing">Local file unavailable</string>
     <string name="downloads_progress_text">%1$d%% · %2$s / %3$s · %4$s</string>
     <string name="downloads_progress_unknown">%1$s · %2$s</string>
     <string name="settings_cache_clear">Clear cache</string>
@@ -507,8 +510,13 @@
     <string name="chat_image_too_large">Image exceeds 20MB and cannot be sent</string>
     <string name="chat_read_image_failed">Cannot read the selected image</string>
     <string name="chat_file_download">Download</string>
+    <string name="chat_file_open">Open</string>
     <string name="chat_file_downloaded">File downloaded</string>
     <string name="chat_file_download_failed">Download failed: %1$s</string>
+    <string name="file_open_with">Open with</string>
+    <string name="file_open_no_app">No app can open this file</string>
+    <string name="file_open_missing">The local file is no longer available. Tap again to download it.</string>
+    <string name="file_open_failed">Couldn\'t open the file: %1$s</string>
 
     <string name="group_info_title">Group Info</string>
     <string name="group_edit">Edit group</string>
