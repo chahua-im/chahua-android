@@ -123,6 +123,10 @@ data class ChatDto(
     val avatar: String? = null,
     val lastMessageAt: String? = null,
     val unreadCount: Long = 0,
+    /** 未读 @ 提及消息数（群聊/topic 才可能非 0）。 */
+    val unreadMentions: Long = 0,
+    /** 我发出的消息上有未读表态的消息数（时间游标独立于已读游标）。 */
+    val unreadReactions: Long = 0,
     val lastReadMessageId: String? = null,
     val lastMessage: MessagePreviewDto? = null,
     val mutedUntil: String? = null,
@@ -157,6 +161,10 @@ data class ThreadDto(
     val replyCount: Long = 0,
     val lastReplyAt: String? = null,
     val unreadCount: Long = 0,
+    /** 未读 @ 提及消息数（话题作用域）。 */
+    val unreadMentions: Long = 0,
+    /** 话题作用域里我发出的消息上的未读表态消息数。 */
+    val unreadReactions: Long = 0,
     val lastReadMessageId: String? = null,
     val subscribedAt: String? = null,
     val archived: Boolean = false,
@@ -622,6 +630,10 @@ data class UploadUrlResponse(
 data class MarkReadResponse(
     val lastReadMessageId: String? = null,
     val unreadCount: Long = 0,
+    /** 推进已读游标后剩余的未读 @ 提及数。 */
+    val unreadMentions: Long = 0,
+    /** 与已读游标无关的表态未读数（按表态游标计数）。 */
+    val unreadReactions: Long = 0,
 )
 
 /** 未读 @ 提及的消息 ID（最新在前），对应后端 `UnreadMentionIdsResponse`。 */

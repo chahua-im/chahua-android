@@ -568,4 +568,55 @@ class MessageModelsTest {
         assertTrue(thread, thread.contains("\"threadId\":\"9\""))
         assertFalse(thread, thread.contains("readThrough"))
     }
+
+    /* ---------------- 首页行与已读回执的提及/表态计数 ---------------- */
+
+    @Test
+    fun decodesMentionAndReactionCountsOnListRowsAndReadReceipt() {
+        val chat = json.decodeFromString(
+            ChatDto.serializer(),
+            """
+            {"id": "42", "name": "G", "kind": "group",
+             "unreadCount": 3, "unreadMentions": 1, "unreadReactions": 2}
+            """.trimIndent(),
+        )
+        assertEquals(1L, chat.unreadMentions)
+        assertEquals(2L, chat.unreadReactions)
+
+        // 旧版后端/磁盘缓存没有这两个字段：默认 0，不破坏反序列化。
+        val oldChat = json.decodeFromString(
+            ChatDto.serializer(),
+            """{"id": "42", "name": "G", "unreadCount": 3}""",
+        )
+        assertEquals(0L, oldChat.unreadMentions)
+        assertEquals(0L, oldChat.unreadReactions)
+
+        val thread = json.decodeFromString(
+            ThreadDto.serializer(),
+            """
+            {"chatId": "42", "chatName": "G",
+             "threadRootMessage": {"id": "7"},
+             "replyCount": 4, "unreadCount": 2, "unreadMentions": 1, "unreadReactions": 1}
+            """.trimIndent(),
+        )
+        assertEquals(1L, thread.unreadMentions)
+        assertEquals(1L, thread.unreadReactions)
+
+        // POST /read 与话题已读响应里的新计数。
+        val read = json.decodeFromString(
+            MarkReadResponse.serializer(),
+            """{"lastReadMessageId": "8", "unreadCount": 0, "unreadMentions": 0, "unreadReactions": 2}""",
+        )
+        assertEquals("8", read.lastReadMessageId)
+        assertEquals(0L, read.unreadCount)
+        assertEquals(0L, read.unreadMentions)
+        assertEquals(2L, read.unreadReactions)
+
+        val oldRead = json.decodeFromString(
+            MarkReadResponse.serializer(),
+            """{"lastReadMessageId": "8", "unreadCount": 0}""",
+        )
+        assertEquals(0L, oldRead.unreadMentions)
+        assertEquals(0L, oldRead.unreadReactions)
+    }
 }
