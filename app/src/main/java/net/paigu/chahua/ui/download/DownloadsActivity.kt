@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -48,6 +49,7 @@ import net.paigu.chahua.data.DownloadKind
 import net.paigu.chahua.data.DownloadManager
 import net.paigu.chahua.data.DownloadStatus
 import net.paigu.chahua.data.DownloadTask
+import net.paigu.chahua.ui.media.DownloadedFileActions
 import net.paigu.chahua.ui.main.formatBytes
 import net.paigu.chahua.ui.theme.ChahuaTheme
 
@@ -196,9 +198,18 @@ private fun ActiveDownloadRow(task: DownloadTask) {
 
 @Composable
 private fun HistoryDownloadRow(task: DownloadTask) {
-    Column(
-        modifier = Modifier
+    val context = LocalContext.current
+    val canOpen = task.kind == DownloadKind.FILE && task.status == DownloadStatus.COMPLETED
+    val openFile = { DownloadedFileActions.openCompletedFile(context, task) }
+    val rowModifier = if (canOpen) {
+        Modifier
             .fillMaxWidth()
+            .clickable(onClick = openFile)
+    } else {
+        Modifier.fillMaxWidth()
+    }
+    Column(
+        modifier = rowModifier
             .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -212,7 +223,10 @@ private fun HistoryDownloadRow(task: DownloadTask) {
                 Text(
                     text = taskKindLabel(task) + " · " + statusLabel(task.status),
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (task.status == DownloadStatus.FAILED) {
+                    color = if (
+                        task.status == DownloadStatus.FAILED ||
+                        task.status == DownloadStatus.MISSING
+                    ) {
                         MaterialTheme.colorScheme.error
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -235,9 +249,25 @@ private fun HistoryDownloadRow(task: DownloadTask) {
                     )
                 }
             }
-            if (task.status == DownloadStatus.FAILED || task.status == DownloadStatus.CANCELED) {
+            if (canOpen) {
+                TextButton(onClick = openFile) {
+                    Text(stringResource(R.string.downloads_action_open))
+                }
+            } else if (
+                task.status == DownloadStatus.FAILED ||
+                task.status == DownloadStatus.CANCELED ||
+                task.status == DownloadStatus.MISSING
+            ) {
                 TextButton(onClick = { DownloadManager.retry(task.id) }) {
-                    Text(stringResource(R.string.downloads_action_retry))
+                    Text(
+                        stringResource(
+                            if (task.status == DownloadStatus.MISSING) {
+                                R.string.downloads_action_redownload
+                            } else {
+                                R.string.downloads_action_retry
+                            },
+                        ),
+                    )
                 }
             }
         }
@@ -264,6 +294,7 @@ private fun statusLabel(status: DownloadStatus): String = stringResource(
         DownloadStatus.COMPLETED -> R.string.downloads_status_completed
         DownloadStatus.FAILED -> R.string.downloads_status_failed
         DownloadStatus.CANCELED -> R.string.downloads_status_canceled
+        DownloadStatus.MISSING -> R.string.downloads_status_missing
     },
 )
 

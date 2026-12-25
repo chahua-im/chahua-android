@@ -17,6 +17,10 @@ enum class CacheCategory {
     TEMP,
 }
 
+enum class CacheMediaKind { NONE, IMAGE, VIDEO }
+
+enum class CacheSizeSort { SIZE_DESC, SIZE_ASC }
+
 /** 清理页展示的一项缓存：对应一个逻辑资源（图片 URL / 视频 / 语音 / 一张封面 / 一个临时文件）。 */
 data class CacheFileEntry(
     val id: String,
@@ -25,7 +29,36 @@ data class CacheFileEntry(
     val displayName: String,
     val sizeBytes: Long,
     val lastUsedAt: Long,
+    /** 只有完整缓存才允许离线播放；仅部分分片命中时为 false。 */
+    val isComplete: Boolean = true,
 )
+
+val CacheFileEntry.mediaKind: CacheMediaKind
+    get() = when (category) {
+        CacheCategory.CHAT_IMAGE, CacheCategory.STABLE_IMAGE -> CacheMediaKind.IMAGE
+        CacheCategory.VIDEO -> CacheMediaKind.VIDEO
+        else -> CacheMediaKind.NONE
+    }
+
+val CacheFileEntry.hasVisualPreview: Boolean
+    get() = mediaKind != CacheMediaKind.NONE
+
+/** 大小排序只改展示顺序；大小相同时用文件名和 id 保证顺序稳定。 */
+internal fun sortCacheEntries(
+    entries: List<CacheFileEntry>,
+    sort: CacheSizeSort,
+): List<CacheFileEntry> {
+    val comparator = if (sort == CacheSizeSort.SIZE_ASC) {
+        compareBy<CacheFileEntry> { it.sizeBytes }
+    } else {
+        compareByDescending<CacheFileEntry> { it.sizeBytes }
+    }
+    return entries.sortedWith(
+        comparator
+            .thenBy { it.displayName.lowercase() }
+            .thenBy { it.id },
+    )
+}
 
 object CacheInventory {
     private const val CHAT_IMAGE_DIR = "coil3_disk_cache"
@@ -83,6 +116,7 @@ object CacheInventory {
                 displayName = fileNameFromUrl(item.url),
                 sizeBytes = item.bytes,
                 lastUsedAt = item.lastUsedAt,
+                isComplete = VideoCache.isCached(item.url),
             )
         }
 

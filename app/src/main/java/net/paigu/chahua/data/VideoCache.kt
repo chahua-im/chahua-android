@@ -322,6 +322,81 @@ object VideoCache {
     }
 
     /**
+     * 只读本地缓存的播放数据源：缺少的分片不会回退到网络，也不会写入新分片。
+     *
+     * 供缓存管理详情页播放使用；缓存不完整时由播放器报错，调用方只提供“完整缓存”入口。
+     */
+    @androidx.media3.common.util.UnstableApi
+    fun localOnlyMediaSourceFactory(url: String): MediaSource.Factory? {
+        val activeCache = cache ?: return null
+        val sourceFactory = runCatching {
+            CacheDataSource.Factory()
+                .setCache(activeCache)
+                .setUpstreamDataSourceFactory(null)
+                .setCacheWriteDataSinkFactory(null)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        }.getOrNull() ?: return null
+        return runCatching { DefaultMediaSourceFactory(sourceFactory) }.getOrNull()
+    }
+
+    /**
+     * 给缓存预览抽帧用的随机读数据源：只看本地分片，不做任何网络请求。
+     *
+     * 与 [mediaDataSource] 不同，读不到的分片直接返回 -1；用于判断某个视频能否在
+     * 清理页里直接预览，而不是把视频重新下载一遍来生成封面。
+     */
+    @androidx.media3.common.util.UnstableApi
+    fun localOnlyMediaDataSource(url: String): MediaDataSource? {
+        val activeCache = cache ?: return null
+        if (url.isBlank()) return null
+        val length = contentLength(url).takeIf { it > 0L }
+            ?: runCatching { activeCache.getCachedSpans(url) }.getOrNull()
+                ?.maxOfOrNull { span -> span.position + span.length }
+                ?.takeIf { it > 0L }
+            ?: -1L
+        return object : MediaDataSource() {
+            private val source: DataSource? by lazy {
+                runCatching {
+                    CacheDataSource.Factory()
+                        .setCache(activeCache)
+                        .setUpstreamDataSourceFactory(null)
+                        .setCacheWriteDataSinkFactory(null)
+                        .createDataSource()
+                }.getOrNull()
+            }
+
+            override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+                if (size <= 0) return 0
+                val source = source ?: return -1
+                return try {
+                    source.open(
+                        DataSpec.Builder()
+                            .setUri(url)
+                            .setPosition(position)
+                            .setLength(size.toLong())
+                            .build(),
+                    )
+                    var read = 0
+                    while (read < size) {
+                        val count = source.read(buffer, offset + read, size - read)
+                        if (count == C.RESULT_END_OF_INPUT) break
+                        read += count
+                    }
+                    if (read == 0) -1 else read
+                } catch (_: Exception) {
+                    -1
+                } finally {
+                    runCatching { source.close() }
+                }
+            }
+
+            override fun getSize(): Long = length
+
+            override fun close() = Unit
+        }
+    }
+
+    /**
      * 后台把整个视频写进缓存。[totalHint] 为附件里的大小（未知传 0），
      * 仅用于展示进度，不影响下载。
      */

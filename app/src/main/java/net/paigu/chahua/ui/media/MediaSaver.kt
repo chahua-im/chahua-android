@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.paigu.chahua.core.AppGraph
 import net.paigu.chahua.data.AppLog
+import net.paigu.chahua.data.DownloadedFile
 import net.paigu.chahua.data.DownloadManager
 import net.paigu.chahua.data.VideoCache
 import okhttp3.Request
@@ -157,7 +158,7 @@ object MediaSaver {
         fileName: String?,
         mime: String,
         onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
-    ): String = withContext(Dispatchers.IO) {
+    ): DownloadedFile = withContext(Dispatchers.IO) {
         val resolvedMime = downloadMimeType(mime, fileName, url)
         val name = buildDownloadName(url, fileName, resolvedMime)
         val response = AppGraph.apiClient.okHttpClient.newCall(authRequest(url)).execute()
@@ -171,12 +172,27 @@ object MediaSaver {
                 body.byteStream()
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                writeFileToDownloads(context, input, resolvedMime, name)
+                val inserted = writeFileToDownloads(context, input, resolvedMime, name)
+                val actualSize = runCatching {
+                    context.contentResolver.openAssetFileDescriptor(inserted.uri, "r")
+                        ?.use { it.length }
+                }.getOrNull()?.takeIf { it > 0L } ?: totalBytes
+                DownloadedFile(
+                    displayName = inserted.displayName,
+                    mime = resolvedMime,
+                    sizeBytes = actualSize,
+                    contentUri = inserted.uri.toString(),
+                )
             } else {
-                writeFileToLegacyDownloads(context, input, resolvedMime, name)
+                val file = writeFileToLegacyDownloads(context, input, resolvedMime, name)
+                DownloadedFile(
+                    displayName = file.name,
+                    mime = resolvedMime,
+                    sizeBytes = file.length(),
+                    filePath = file.absolutePath,
+                )
             }
         }
-        name
     }
 
     /**
@@ -300,7 +316,7 @@ object MediaSaver {
         } else {
             MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         }
-        val uri = insertMediaStoreEntry(
+        val inserted = insertMediaStoreEntry(
             context = context,
             collection = collection,
             relativePath = relativePath,
@@ -308,15 +324,15 @@ object MediaSaver {
             name = name,
         )
         try {
-            val out = context.contentResolver.openOutputStream(uri)
+            val out = context.contentResolver.openOutputStream(inserted.uri)
                 ?: throw IOException("MediaStore open failed")
             out.use { output ->
                 input.use { it.copyTo(output) }
             }
             val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-            context.contentResolver.update(uri, done, null, null)
+            context.contentResolver.update(inserted.uri, done, null, null)
         } catch (e: Exception) {
-            context.contentResolver.delete(uri, null, null)
+            context.contentResolver.delete(inserted.uri, null, null)
             throw e
         }
     }
@@ -342,15 +358,20 @@ object MediaSaver {
         )
     }
 
+    private data class InsertedMediaStoreFile(
+        val uri: Uri,
+        val displayName: String,
+    )
+
     private fun writeFileToDownloads(
         context: Context,
         input: InputStream,
         mime: String,
         name: String,
-    ) {
+    ): InsertedMediaStoreFile {
         val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/Chahua/"
         val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val uri = insertMediaStoreEntry(
+        val inserted = insertMediaStoreEntry(
             context = context,
             collection = collection,
             relativePath = relativePath,
@@ -358,17 +379,18 @@ object MediaSaver {
             name = name,
         )
         try {
-            val out = context.contentResolver.openOutputStream(uri)
+            val out = context.contentResolver.openOutputStream(inserted.uri)
                 ?: throw IOException("MediaStore open failed")
             out.use { output ->
                 input.use { it.copyTo(output) }
             }
             val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-            context.contentResolver.update(uri, done, null, null)
+            context.contentResolver.update(inserted.uri, done, null, null)
         } catch (e: Exception) {
-            context.contentResolver.delete(uri, null, null)
+            context.contentResolver.delete(inserted.uri, null, null)
             throw e
         }
+        return inserted
     }
 
     /**
@@ -383,7 +405,7 @@ object MediaSaver {
         relativePath: String,
         mime: String,
         name: String,
-    ): Uri {
+    ): InsertedMediaStoreFile {
         val resolver = context.contentResolver
         val existingNames = runCatching {
             resolver.query(
@@ -422,7 +444,7 @@ object MediaSaver {
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val uri = resolver.insert(collection, values)
-            if (uri != null) return uri
+            if (uri != null) return InsertedMediaStoreFile(uri, candidate)
             if (index > MAX_INSERT_RETRIES) {
                 throw IOException("MediaStore insert failed: $relativePath$candidate")
             }
@@ -437,7 +459,7 @@ object MediaSaver {
         input: InputStream,
         mime: String,
         name: String,
-    ) {
+    ): File {
         val baseDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         val dir = File(baseDir, "Chahua").apply { mkdirs() }
         val file = File(dir, uniqueDownloadName(dir, name, mime))
@@ -447,6 +469,7 @@ object MediaSaver {
         context.sendBroadcast(
             Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, Uri.fromFile(file)),
         )
+        return file
     }
 
     private fun uniqueDownloadName(dir: File, name: String, mime: String): String {

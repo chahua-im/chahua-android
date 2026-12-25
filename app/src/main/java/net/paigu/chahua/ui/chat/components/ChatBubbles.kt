@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
@@ -888,10 +889,13 @@ private fun FileAttachmentBubble(
     onLongClick: () -> Unit,
 ) {
     val tasks by DownloadManager.tasks.collectAsState()
+    val localFiles by DownloadManager.completedFiles.collectAsState()
     val task = tasks.firstOrNull {
         it.kind == DownloadKind.FILE && it.url == attachment.url
     }
     val running = task?.isActive == true
+    val completed = task?.status == DownloadStatus.COMPLETED ||
+        localFiles.containsKey(attachment.url)
 
     Column(
         modifier = Modifier
@@ -933,8 +937,10 @@ private fun FileAttachmentBubble(
                 )
             } else {
                 Icon(
-                    Icons.Filled.FileDownload,
-                    contentDescription = stringResource(R.string.chat_file_download),
+                    if (completed) Icons.AutoMirrored.Filled.OpenInNew else Icons.Filled.FileDownload,
+                    contentDescription = stringResource(
+                        if (completed) R.string.chat_file_open else R.string.chat_file_download,
+                    ),
                     modifier = Modifier.size(16.dp),
                     tint = MaterialTheme.colorScheme.primary,
                 )
@@ -974,6 +980,15 @@ private fun FileAttachmentBubble(
                         text = stringResource(R.string.downloads_status_canceled),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                DownloadStatus.MISSING -> {
+                    Text(
+                        text = task.error ?: stringResource(R.string.file_open_missing),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 DownloadStatus.COMPLETED -> Unit

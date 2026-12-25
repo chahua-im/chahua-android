@@ -103,6 +103,15 @@ object VideoThumbnail {
         runCatching { durationFile(context, url).delete() }
     }
 
+    /** 只读查看已有封面文件，不刷新访问时间、不触发抽帧或联网。 */
+    fun cachedPosterFile(context: Context, url: String): File? =
+        cacheFile(context, url).takeIf { it.isFile && it.length() > 0L }
+
+    /** 只读已有视频时长（毫秒）；没有记录时返回 0。 */
+    fun cachedDurationMs(context: Context, url: String): Long =
+        runCatching { durationFile(context, url).readText().trim().toLongOrNull()?.coerceAtLeast(0L) }
+            .getOrNull() ?: 0L
+
     /** 清空内存里的封面（设置里"清理缓存"时调用）。 */
     fun clearMemory() {
         memory.evictAll()
