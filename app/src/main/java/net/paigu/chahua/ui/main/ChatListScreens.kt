@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,6 +42,8 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.Badge
 import androidx.compose.material3.AlertDialog
@@ -98,6 +101,7 @@ import net.paigu.chahua.data.models.ThreadDto
 import net.paigu.chahua.data.models.UserDto
 import net.paigu.chahua.data.models.displayName
 import net.paigu.chahua.data.models.isDm
+import net.paigu.chahua.data.models.isDm as isDmThread
 import net.paigu.chahua.data.realtime.ConversationViews
 import net.paigu.chahua.ui.chat.ChatActivity
 import net.paigu.chahua.ui.chat.ChatScreen
@@ -704,6 +708,8 @@ private data class AllConversationItem(
     val preview: String,
     val timeIso: String?,
     val unreadCount: Long,
+    val unreadMentions: Long,
+    val unreadReactions: Long,
     val onClick: () -> Unit,
     val overlayAvatarUrl: String? = null,
     val overlayAvatarName: String? = null,
@@ -730,6 +736,8 @@ private fun AllConversationsList(
                     preview = messagePreviewWithSender(chat.lastMessage, unknownSender),
                     timeIso = chat.lastMessageAt,
                     unreadCount = chat.unreadCount,
+                    unreadMentions = if (chat.isDm) 0L else chat.unreadMentions,
+                    unreadReactions = chat.unreadReactions,
                     onClick = { onOpenChat(chat.id, title) },
                 ),
             )
@@ -751,6 +759,8 @@ private fun AllConversationsList(
                     ),
                     timeIso = thread.lastReplyAt ?: root?.createdAt,
                     unreadCount = thread.unreadCount,
+                    unreadMentions = if (thread.isDmThread) 0L else thread.unreadMentions,
+                    unreadReactions = thread.unreadReactions,
                     onClick = { onOpenThread(thread) },
                     overlayAvatarUrl = root?.sender?.avatarUrl,
                     overlayAvatarName = root?.sender?.name,
@@ -776,6 +786,8 @@ private fun AllConversationsList(
                 preview = item.preview,
                 timeText = formatListTime(item.timeIso),
                 unreadCount = item.unreadCount,
+                unreadMentions = item.unreadMentions,
+                unreadReactions = item.unreadReactions,
                 onClick = item.onClick,
                 overlayAvatarUrl = item.overlayAvatarUrl,
                 overlayAvatarName = item.overlayAvatarName,
@@ -829,6 +841,8 @@ private fun ChatItem(chat: ChatDto, onClick: () -> Unit) {
         ),
         timeText = formatListTime(chat.lastMessageAt),
         unreadCount = chat.unreadCount,
+        unreadMentions = if (chat.isDm) 0L else chat.unreadMentions,
+        unreadReactions = chat.unreadReactions,
         online = chat.isDm && chat.peer?.uid?.let { presence[it]?.online } == true,
         onClick = onClick,
     )
@@ -853,6 +867,10 @@ internal fun ConversationRow(
     overlayAvatarName: String? = null,
     /** 私聊对端在线时在头像右下角画一个绿点。 */
     online: Boolean = false,
+    /** 未读 @ 提及数（DM 由调用方传 0 隐藏；群聊/话题才有）。 */
+    unreadMentions: Long = 0,
+    /** 未读表态数（心形角标）；独立于消息未读数。 */
+    unreadReactions: Long = 0,
 ) {
     Row(
         modifier = modifier
@@ -922,12 +940,69 @@ internal fun ConversationRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(modifier = Modifier.height(4.dp))
-            if (unreadCount > 0) {
-                Badge {
-                    Text(formatUnreadCount(unreadCount))
-                }
+            ConversationBadges(
+                unreadCount = unreadCount,
+                unreadMentions = unreadMentions,
+                unreadReactions = unreadReactions,
+            )
+        }
+    }
+}
+
+/**
+ * 会话行的角标组：`@` 提及（仅群聊/话题）→ 心形表态 → 数字未读数。
+ *
+ * 与 PWA `chat-list-item.html` 的三个独立角标一致；没有任何未读时不占位。
+ */
+@Composable
+private fun ConversationBadges(
+    unreadCount: Long,
+    unreadMentions: Long,
+    unreadReactions: Long,
+) {
+    if (unreadMentions <= 0 && unreadReactions <= 0 && unreadCount <= 0) return
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (unreadMentions > 0) {
+            ConversationMarkerBadge {
+                Text(
+                    text = "@",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                )
             }
         }
+        if (unreadReactions > 0) {
+            ConversationMarkerBadge {
+                Icon(
+                    imageVector = Icons.Filled.Favorite,
+                    contentDescription = stringResource(R.string.chat_jump_reactions),
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(12.dp),
+                )
+            }
+        }
+        if (unreadCount > 0) {
+            Badge {
+                Text(formatUnreadCount(unreadCount))
+            }
+        }
+    }
+}
+
+/** 圆形主色角标（@ / 心形）；语义由内部文本/图标的 contentDescription 提供。 */
+@Composable
+private fun ConversationMarkerBadge(content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(20.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primary),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
     }
 }
 
@@ -992,11 +1067,11 @@ private fun ThreadItem(thread: ThreadDto, onClick: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(modifier = Modifier.height(4.dp))
-            if (thread.unreadCount > 0) {
-                Badge {
-                    Text(formatUnreadCount(thread.unreadCount))
-                }
-            }
+            ConversationBadges(
+                unreadCount = thread.unreadCount,
+                unreadMentions = if (thread.isDmThread) 0L else thread.unreadMentions,
+                unreadReactions = thread.unreadReactions,
+            )
         }
     }
 }

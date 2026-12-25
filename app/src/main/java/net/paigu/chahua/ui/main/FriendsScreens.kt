@@ -239,6 +239,9 @@ private fun FriendChatRow(
         },
         timeText = dm?.let { formatListTime(it.lastMessageAt) }.orEmpty(),
         unreadCount = dm?.unreadCount ?: 0L,
+        // 好友页是 DM 行：不显示提及角标；表态角标仍可显示。
+        unreadMentions = 0L,
+        unreadReactions = dm?.unreadReactions ?: 0L,
         onClick = onClick,
     )
 }

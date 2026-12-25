@@ -154,6 +154,8 @@ data class ListChatsResponse(
 data class ThreadDto(
     val chatId: String,
     val chatName: String,
+    /** 所属会话类型：group | dm（对应后端 ThreadListItem.chatKind）。 */
+    val chatKind: String = "group",
     val chatAvatar: String? = null,
     val threadRootMessage: MessagePreviewDto? = null,
     val participants: List<UserDto> = emptyList(),
@@ -169,6 +171,9 @@ data class ThreadDto(
     val subscribedAt: String? = null,
     val archived: Boolean = false,
 )
+
+/** 话题所属会话是否为 DM；未知/旧数据按群组处理。 */
+val ThreadDto.isDm: Boolean get() = chatKind == "dm"
 
 @Serializable
 data class ListThreadsResponse(

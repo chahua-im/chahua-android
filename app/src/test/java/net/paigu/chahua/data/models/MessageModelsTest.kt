@@ -594,11 +594,13 @@ class MessageModelsTest {
         val thread = json.decodeFromString(
             ThreadDto.serializer(),
             """
-            {"chatId": "42", "chatName": "G",
+            {"chatId": "42", "chatName": "G", "chatKind": "dm",
              "threadRootMessage": {"id": "7"},
              "replyCount": 4, "unreadCount": 2, "unreadMentions": 1, "unreadReactions": 1}
             """.trimIndent(),
         )
+        assertEquals("dm", thread.chatKind)
+        assertTrue(thread.isDm)
         assertEquals(1L, thread.unreadMentions)
         assertEquals(1L, thread.unreadReactions)
 
