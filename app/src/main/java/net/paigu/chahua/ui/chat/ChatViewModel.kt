@@ -1984,7 +1984,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 if (threadId.isNullOrBlank()) {
                     runCatching { api.markChatRead(chatId, target) }
                         .onSuccess {
-                            lastMarkedReadId = it.lastReadMessageId ?: target
+                            // 去重记录保留“已提交的目标”，不回退到服务端游标：目标可能是
+                            // 被服务端跳过的隐藏系统消息，游标会停在它前面，回退会反复重发。
+                            keepReportedReadTarget(target)
                             store.markChatRead(
                                 chatId,
                                 it.lastReadMessageId ?: target,
@@ -2006,7 +2008,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     runCatching { api.markThreadRead(threadId, target) }
                         .onSuccess {
-                            lastMarkedReadId = it.lastReadMessageId ?: target
+                            keepReportedReadTarget(target)
                             store.markThreadRead(
                                 chatId,
                                 threadId,
@@ -2029,6 +2031,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 delay(200)
             }
         }
+    }
+
+    /** 已读上报成功后保持单调的去重目标（只进不退）。 */
+    private fun keepReportedReadTarget(target: String) {
+        val current = lastMarkedReadId?.toLongOrNull()
+        val reported = target.toLongOrNull()
+        if (current == null || (reported != null && reported >= current)) lastMarkedReadId = target
     }
 
     /** 已读后撤掉该会话/话题的系统通知，避免与应用内状态不一致。 */
