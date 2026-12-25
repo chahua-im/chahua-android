@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.paigu.chahua.core.AppGraph
@@ -48,6 +49,9 @@ data class CacheFilesUiState(
     val entries: List<CacheFileEntry> = emptyList(),
     val loading: Boolean = false,
     val message: String? = null,
+    val deleting: Boolean = false,
+    val deleteCompleted: Int = 0,
+    val deleteTotal: Int = 0,
 )
 data class UpdateUiState(
     val checking: Boolean = false,
@@ -507,6 +511,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 AppGraph.stableImageLoader.diskCache?.clear()
                 AppGraph.stableImageLoader.memoryCache?.clear()
                 VideoThumbnail.clearMemory()
+                CachePreviewLoader.clearMemory()
                 app.cacheDir.listFiles()?.forEach { child ->
                     child.deleteRecursively()
                 }
@@ -540,16 +545,59 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun deleteCacheFile(entry: CacheFileEntry) {
+    fun deleteCacheFile(
+        entry: CacheFileEntry,
+        onResult: ((Boolean) -> Unit)? = null,
+    ) {
         viewModelScope.launch {
             val deleted = runCatching {
                 withContext(Dispatchers.IO) { CacheInventory.delete(getApplication(), entry) }
             }.getOrDefault(false)
+            CachePreviewLoader.invalidate(entry.id)
             reloadCacheFiles(
                 message = getString(
                     if (deleted) R.string.settings_cache_file_deleted else R.string.settings_cache_file_delete_failed,
                 ),
             )
+            loadCacheSize()
+            onResult?.invoke(deleted)
+        }
+    }
+
+    /** 多选删除：后台逐项走原有删除入口，主线程更新进度；部分失败不会伪装成全部成功。 */
+    fun deleteCacheFiles(entries: List<CacheFileEntry>) {
+        if (entries.isEmpty()) return
+        viewModelScope.launch {
+            _cacheFilesState.update {
+                it.copy(
+                    deleting = true,
+                    deleteCompleted = 0,
+                    deleteTotal = entries.size,
+                    message = null,
+                )
+            }
+            var deleted = 0
+            var failed = 0
+            entries.forEachIndexed { index, entry ->
+                val ok = runCatching {
+                    withContext(Dispatchers.IO) {
+                        CacheInventory.delete(getApplication(), entry)
+                    }
+                }.getOrDefault(false)
+                if (ok) {
+                    deleted++
+                    CachePreviewLoader.invalidate(entry.id)
+                } else {
+                    failed++
+                }
+                _cacheFilesState.update { it.copy(deleteCompleted = index + 1) }
+            }
+            val message = if (failed == 0) {
+                getString(R.string.settings_cache_files_bulk_deleted, deleted)
+            } else {
+                getString(R.string.settings_cache_files_bulk_deleted_partial, deleted, failed)
+            }
+            reloadCacheFiles(message)
             loadCacheSize()
         }
     }
@@ -561,6 +609,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     CacheInventory.deleteCategory(getApplication(), category)
                 }
             }.getOrDefault(0)
+            CachePreviewLoader.clearMemory()
             reloadCacheFiles(
                 message = getString(R.string.settings_cache_category_deleted, count),
             )
