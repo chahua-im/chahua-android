@@ -137,6 +137,8 @@ object DownloadedFileActions {
                 return PreparedFile.Missing
             } catch (_: SecurityException) {
                 return PreparedFile.Missing
+            } catch (_: IllegalArgumentException) {
+                return PreparedFile.Missing
             } catch (e: IOException) {
                 return PreparedFile.Missing
             }
