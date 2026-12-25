@@ -392,22 +392,75 @@ class ChatStore {
         }
     }
 
-    fun markChatRead(chatId: String, lastReadMessageId: String?, unreadCount: Long) {
+    /**
+     * 应用一次已读回执：会话行同步 [lastReadMessageId]、未读消息数与服务端回显的
+     * 未读 @ 提及数；表态未读数由独立的表态游标（ack）管理，普通已读不修改它，
+     * 只透传响应里的最新快照值。
+     */
+    fun markChatRead(
+        chatId: String,
+        lastReadMessageId: String?,
+        unreadCount: Long,
+        unreadMentions: Long? = null,
+        unreadReactions: Long? = null,
+    ) {
         _chats.update { chats ->
             chats.map {
                 if (it.id == chatId) {
-                    it.copy(lastReadMessageId = lastReadMessageId, unreadCount = unreadCount)
+                    it.copy(
+                        lastReadMessageId = lastReadMessageId,
+                        unreadCount = unreadCount,
+                        unreadMentions = unreadMentions ?: it.unreadMentions,
+                        unreadReactions = unreadReactions ?: it.unreadReactions,
+                    )
                 } else it
             }
         }
     }
 
-    fun markThreadRead(chatId: String, threadRootId: String, unreadCount: Long) {
+    /** 应用一次话题已读回执（同 [markChatRead]，作用域为 `chatId:threadRootId`）。 */
+    fun markThreadRead(
+        chatId: String,
+        threadRootId: String,
+        unreadCount: Long,
+        lastReadMessageId: String? = null,
+        unreadMentions: Long? = null,
+        unreadReactions: Long? = null,
+    ) {
         _threads.update { threads ->
             threads.map {
                 if (it.chatId == chatId && it.threadRootMessage?.id == threadRootId) {
-                    it.copy(unreadCount = unreadCount)
+                    it.copy(
+                        lastReadMessageId = lastReadMessageId ?: it.lastReadMessageId,
+                        unreadCount = unreadCount,
+                        unreadMentions = unreadMentions ?: it.unreadMentions,
+                        unreadReactions = unreadReactions ?: it.unreadReactions,
+                    )
                 } else it
+            }
+        }
+    }
+
+    /**
+     * 应用表态 ack 响应：只更新表态未读数（主时间线或话题作用域）。
+     *
+     * 与 PWA `applyReactionRead` 一致：已读游标与消息未读数不动；若该作用域正被
+     * `watchStates` 显式监视，`ConversationWatchManager` 随后会自行重新发布绝对值。
+     */
+    fun applyReactionRead(chatId: String, threadId: String?, unreadReactions: Long) {
+        if (threadId.isNullOrBlank()) {
+            _chats.update { chats ->
+                chats.map {
+                    if (it.id == chatId) it.copy(unreadReactions = unreadReactions) else it
+                }
+            }
+        } else {
+            _threads.update { threads ->
+                threads.map {
+                    if (it.chatId == chatId && it.threadRootMessage?.id == threadId) {
+                        it.copy(unreadReactions = unreadReactions)
+                    } else it
+                }
             }
         }
     }
@@ -443,6 +496,8 @@ class ChatStore {
                 } else {
                     chat.copy(
                         unreadCount = state.unreadCount,
+                        unreadMentions = state.unreadMentions,
+                        unreadReactions = state.unreadReactions,
                         lastReadMessageId = state.lastReadMessageId ?: chat.lastReadMessageId,
                     )
                 }
@@ -456,7 +511,11 @@ class ChatStore {
                 if (!state.accessible) {
                     thread
                 } else {
-                    thread.copy(unreadCount = state.unreadCount)
+                    thread.copy(
+                        unreadCount = state.unreadCount,
+                        unreadMentions = state.unreadMentions,
+                        unreadReactions = state.unreadReactions,
+                    )
                 }
             }
         }

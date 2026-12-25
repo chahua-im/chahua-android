@@ -183,15 +183,93 @@ class ChatStoreTest {
     }
 
     @Test
-    fun markChatReadUpdatesUnread() {
+    fun markChatReadUpdatesUnreadAndReadBackCounts() {
         val store = ChatStore()
-        store.setChats(listOf(ChatDto(id = "c1", name = "Chat", unreadCount = 5)))
+        store.setChats(
+            listOf(
+                ChatDto(
+                    id = "c1",
+                    name = "Chat",
+                    unreadCount = 5,
+                    unreadMentions = 2,
+                    unreadReactions = 1,
+                ),
+            ),
+        )
 
         store.markChatRead("c1", "last", 0)
 
+        val unchanged = store.chats.value.single()
+        assertEquals("last", unchanged.lastReadMessageId)
+        assertEquals(0L, unchanged.unreadCount)
+        // 未传新计数时保留原值（旧调用语义）。
+        assertEquals(2L, unchanged.unreadMentions)
+        assertEquals(1L, unchanged.unreadReactions)
+
+        // 已读回执携带的新计数：提及跟着已读游标归零；表态只透传快照值。
+        store.markChatRead("c1", "last2", 0, unreadMentions = 0, unreadReactions = 3)
+
         val chat = store.chats.value.single()
-        assertEquals("last", chat.lastReadMessageId)
-        assertEquals(0L, chat.unreadCount)
+        assertEquals("last2", chat.lastReadMessageId)
+        assertEquals(0L, chat.unreadMentions)
+        assertEquals(3L, chat.unreadReactions)
+    }
+
+    @Test
+    fun markThreadReadUpdatesMentionAndReactionCounts() {
+        val store = ChatStore()
+        store.setThreads(
+            listOf(
+                ThreadDto(
+                    chatId = "c1",
+                    chatName = "Chat",
+                    threadRootMessage = MessagePreviewDto(id = "root"),
+                    unreadCount = 3,
+                    unreadMentions = 2,
+                    unreadReactions = 1,
+                ),
+            ),
+        )
+
+        store.markThreadRead(
+            "c1",
+            "root",
+            0,
+            lastReadMessageId = "m9",
+            unreadMentions = 0,
+            unreadReactions = 2,
+        )
+
+        val thread = store.threads.value.single()
+        assertEquals(0L, thread.unreadCount)
+        assertEquals(0L, thread.unreadMentions)
+        assertEquals(2L, thread.unreadReactions)
+        assertEquals("m9", thread.lastReadMessageId)
+    }
+
+    @Test
+    fun applyReactionReadUpdatesOnlyTheMatchingScope() {
+        val store = ChatStore()
+        store.setChats(listOf(ChatDto(id = "c1", name = "Chat", unreadReactions = 4, unreadMentions = 1)))
+        store.setThreads(
+            listOf(
+                ThreadDto(
+                    chatId = "c1",
+                    chatName = "Chat",
+                    threadRootMessage = MessagePreviewDto(id = "root"),
+                    unreadReactions = 2,
+                ),
+            ),
+        )
+
+        store.applyReactionRead("c1", null, 0)
+        assertEquals(0L, store.chats.value.single().unreadReactions)
+        assertEquals(1L, store.chats.value.single().unreadMentions)
+        assertEquals(2L, store.threads.value.single().unreadReactions)
+
+        store.applyReactionRead("c1", "root", 1)
+        assertEquals(0L, store.chats.value.single().unreadReactions)
+        assertEquals(1L, store.threads.value.single().unreadReactions)
     }
 
     @Test

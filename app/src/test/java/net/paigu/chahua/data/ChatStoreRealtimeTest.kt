@@ -310,7 +310,17 @@ class ChatStoreRealtimeTest {
 
     @Test
     fun applyConversationStatesUpdatesChatAndThreadRows() {
-        store.setChats(listOf(ChatDto(id = "7", unreadCount = 5, lastReadMessageId = "old")))
+        store.setChats(
+            listOf(
+                ChatDto(
+                    id = "7",
+                    unreadCount = 5,
+                    unreadMentions = 3,
+                    unreadReactions = 2,
+                    lastReadMessageId = "old",
+                ),
+            ),
+        )
         store.setThreads(
             listOf(
                 ThreadDto(
@@ -318,6 +328,8 @@ class ChatStoreRealtimeTest {
                     chatName = "g",
                     threadRootMessage = preview("42"),
                     unreadCount = 1,
+                    unreadMentions = 1,
+                    unreadReactions = 1,
                 ),
             ),
         )
@@ -332,12 +344,16 @@ class ChatStoreRealtimeTest {
                         accessible = true,
                         lastReadMessageId = "m9",
                         unreadCount = 2,
+                        unreadMentions = 1,
+                        unreadReactions = 4,
                     ),
                     ConversationState(
                         chatId = "7",
                         threadId = "42",
                         accessible = true,
                         unreadCount = 4,
+                        unreadMentions = 2,
+                        unreadReactions = 5,
                     ),
                 ),
             ),
@@ -346,8 +362,13 @@ class ChatStoreRealtimeTest {
         assertEquals(setOf("7:", "7:42"), store.conversationStates.value.keys)
         val chat = store.chats.value.single()
         assertEquals(2L, chat.unreadCount)
+        assertEquals(1L, chat.unreadMentions)
+        assertEquals(4L, chat.unreadReactions)
         assertEquals("m9", chat.lastReadMessageId)
-        assertEquals(4L, store.threads.value.single().unreadCount)
+        val thread = store.threads.value.single()
+        assertEquals(4L, thread.unreadCount)
+        assertEquals(2L, thread.unreadMentions)
+        assertEquals(5L, thread.unreadReactions)
 
         // accessible=false：不采用服务端计数（可能已被收回访问权）。
         store.applyConversationStates(
@@ -355,11 +376,19 @@ class ChatStoreRealtimeTest {
                 requestId = 2,
                 full = false,
                 states = listOf(
-                    ConversationState(chatId = "7", accessible = false, unreadCount = 99),
+                    ConversationState(
+                        chatId = "7",
+                        accessible = false,
+                        unreadCount = 99,
+                        unreadMentions = 9,
+                        unreadReactions = 9,
+                    ),
                 ),
             ),
         )
         assertEquals(2L, store.chats.value.single().unreadCount)
+        assertEquals(1L, store.chats.value.single().unreadMentions)
+        assertEquals(4L, store.chats.value.single().unreadReactions)
 
         // full 再次发布：整体替换显式监视状态，旧 key 不残留。
         store.applyConversationStates(
@@ -367,12 +396,25 @@ class ChatStoreRealtimeTest {
                 requestId = 3,
                 full = true,
                 states = listOf(
-                    ConversationState(chatId = "7", threadId = "42", accessible = true, unreadCount = 6),
+                    ConversationState(
+                        chatId = "7",
+                        threadId = "42",
+                        accessible = true,
+                        unreadCount = 6,
+                        unreadMentions = 0,
+                        unreadReactions = 1,
+                    ),
                 ),
             ),
         )
         assertFalse(store.conversationStates.value.containsKey("7:"))
-        assertEquals(6L, store.threads.value.single().unreadCount)
+        val updated = store.threads.value.single()
+        assertEquals(6L, updated.unreadCount)
+        assertEquals(0L, updated.unreadMentions)
+        assertEquals(1L, updated.unreadReactions)
+        // 主时间线不在本页发布里：保留原值不被误清。
+        assertEquals(1L, store.chats.value.single().unreadMentions)
+        assertEquals(4L, store.chats.value.single().unreadReactions)
     }
 
     // ---- 会话失效 / 清空 ----
