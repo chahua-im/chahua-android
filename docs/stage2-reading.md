@@ -4,7 +4,7 @@
 
 - 在线状态：`backend/src/services/presence.rs`、`backend/src/dto/rpc/presence.rs`、
   `backend/src/dto/ws.rs`（`presenceSnapshot` / `presenceUpdate`）；
-- 未读 @ / 表态：`backend/src/handlers/chats/mod.rs`（`/mentions`、`/reactions`、`/reactions/ack`）；
+- 未读 @ / 表态：`backend/src/handlers/chats/mod.rs`（`/mentions`、`/reactions`、`/reactions/read`）；
 - 消息深链：Web 端 `chats/chat-link/message-link.guard.ts` 与 `/chats/:id#msg=`。
 
 对照审计：B1–B10 +「阶段 2：阅读体验」的 12–15 组功能。
@@ -43,14 +43,23 @@
 ## 3. 未读 @ / 表态跳转（A14 / A15）
 
 实现：`ChatApi` 新增 `unreadMentions` / `unreadReactions` / `acknowledgeReactions`，
-`ChatViewModel` 维护 `mentionJumpIds` / `reactionJumpIds`。
+`ChatViewModel` 维护 `mentionJumpIds` / `reactionJumpIds`；`ChatStore` 维护会话/话题行的
+`unreadMentions` / `unreadReactions`，`ConversationRow` 渲染 `@` 提及、心形表态与数字未读三个角标。
 
 - 进入会话后拉两类目标；群聊才有 @（DM 由服务端规则自然为空）；
   定向通知（mention / reply / reaction）到达且属于当前会话/话题时自动刷新。
 - 跳转语义与 Web 端一致：候选按新→旧排序，取末尾（最早的一条）开始跳，
   跳完即从候选移除；心跳复用了阶段 1 的定位 + 1.4s 高亮。
-- 表态游标在**离开会话**时推进（`POST /chats/{id}/reactions/ack`，
-  省略 `readThrough` 即 ack 到当前时间），失败保留游标下次重试。
+- **提及**跟已读游标走（无独立 ack）：普通 `POST /chats/{id}/read` / 话题已读推进
+  `last_read_message_id` 即清提及；客户端回执里的 `unreadMentions` 直接落库并裁剪
+  `<= readThrough` 的本地候选。跳转 `jumpToNextMention()` 也会为目标消息上报已读。
+  `watchStates` 的绝对 `unreadMentions == 0` 会收掉本地残留候选。
+- **表态**跟独立时间游标走：`POST /chats/{id}/reactions/read`（话题传 `threadId`），
+  只确认本次 `GET /reactions` 返回的 `readThrough` 快照边界（不吞掉之后新到的表态）；
+  触发时机为离开/回后台、全部表态候选看完、清空 ViewModel；失败按 1s→30s 退避重试。
+  成功回执立即 `ChatStore.applyReactionRead` 写回列表行，剩余 >0 时 `after=上次边界` 再拉增量。
+- **首页角标**：后端 `/chats`、`/threads`、`watchStates` 已返回 `unreadMentions`、`unreadReactions`；
+  模型（`ChatDto` / `ThreadDto` / `MarkReadResponse`）保留字段，DM 行隐藏 `@` 角标（PWA 语义）。
 - UI：右下角浮层按「未读表态（心形）→ 未读 @（@）→ 回到最新」堆叠，带计数徽标。
 
 ## 4. 消息深链（B9）
@@ -85,12 +94,15 @@
 - `ui/chat/MessageLinksTest`：永久链接 / query / fragment / 话题路径 / 畸形输入。
 - `ui/chat/components/VoiceWaveformsTest`：重采样根数、归一化上限、静音下限、桶内取峰。
 - `data/VoiceSpeedTest`：倍速持久化值归一化。
+- `data/models/MessageModelsTest`：列表行/话题/已读回执的 `unreadMentions`、`unreadReactions`
+  解码与旧 JSON 默认值。
+- `data/ChatStoreTest` / `data/ChatStoreRealtimeTest`：watchStates 回写、已读回执与表态 ack 回写。
 - 构建：`./gradlew :app:testDebugUnitTest`。
 
 ## 7. 已知限制（留给后续阶段）
 
 - 在线状态只在 RPC 连接期间可用；断线时清空（不展示过期状态），重连后自动重取。
-- 表态 ack 只在离开会话时推进；停留在会话内新到的表态会继续计入角标（与 Web 端一致）。
+- 表态 ack 只确认已拿到快照边界内的表态；停留在会话内新到的表态会继续计入角标（与 Web 端一致）。
 - 波形解码对超长语音会截断到 20 秒解码预算；超出部分用已有窗口重采样，
   不追求逐毫秒对齐（仅用于视觉定位）。
 - 会话列表的群聊行不显示「在线人数」，只在会话标题行展示（列表性能考虑）。
