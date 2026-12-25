@@ -314,7 +314,7 @@ class ChatApi(
         readThrough: String? = null,
         threadId: String? = null,
     ): UnreadReactionsAckResponse = client.post(
-        "chats/$chatId/reactions/ack",
+        "chats/$chatId/reactions/read",
         body = AcknowledgeReactionsBody(readThrough = readThrough, threadId = threadId),
     )
 
